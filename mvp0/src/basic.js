@@ -528,6 +528,70 @@ function parseIfStatement(text) {
   };
 }
 
+function splitPrintItems(text) {
+  const parts = [];
+  let start = 0;
+  let depth = 0;
+  let inString = false;
+  let hasTopLevelComma = false;
+  for (let index = 0; index < text.length; index += 1) {
+    const character = text[index];
+    if (character === '"') {
+      if (inString && text[index + 1] === '"') {
+        index += 1;
+        continue;
+      }
+      inString = !inString;
+    } else if (!inString && character === "(") {
+      depth += 1;
+    } else if (!inString && character === ")") {
+      depth -= 1;
+    } else if (!inString && depth === 0 && character === ";") {
+      parts.push(text.slice(start, index));
+      start = index + 1;
+    } else if (!inString && depth === 0 && character === ",") {
+      hasTopLevelComma = true;
+    }
+  }
+  parts.push(text.slice(start));
+  return { parts, hasTopLevelComma };
+}
+
+function parsePrintItem(text) {
+  const item = text.trim();
+  if (!item) {
+    return { status: RowStatus.error, reason: "PRINTに空の項目があります。", instruction: null };
+  }
+  if (/^"(?:[^"]|"")*"$/.test(item)) {
+    return {
+      status: RowStatus.understood,
+      item: { type: "string", value: item.slice(1, -1).replaceAll('""', '"') }
+    };
+  }
+  if (item.startsWith('"')) {
+    return {
+      status: RowStatus.error,
+      reason: "PRINTの文字列リテラルが閉じていません。",
+      instruction: null
+    };
+  }
+  const parsed = parseExpression(item);
+  if (parsed.status === "error") {
+    return { status: RowStatus.error, reason: "PRINTの式の書式が不正です。", instruction: null };
+  }
+  if (parsed.status === "uninterpreted") {
+    return {
+      status: RowStatus.uninterpreted,
+      reason: "PRINTの式に未対応の関数が含まれています。",
+      instruction: null
+    };
+  }
+  return {
+    status: RowStatus.understood,
+    item: { type: "expression", expression: parsed.expression }
+  };
+}
+
 function parseStatement(text) {
   const letMatch = /^LET(?:\s+(.*))?$/i.exec(text.trim());
   if (letMatch) {
@@ -637,42 +701,23 @@ function parseStatement(text) {
     if (!argument) {
       return { status: RowStatus.error, reason: "PRINTの内容がありません。" };
     }
-    if (/^"(?:[^"]|"")*"$/.test(argument)) {
-      return {
-        status: RowStatus.understood,
-        instruction: {
-          type: "print",
-          items: [{ type: "string", value: argument.slice(1, -1).replaceAll('""', '"') }]
-        }
-      };
-    }
-    if (argument.startsWith('"')) {
-      return { status: RowStatus.error, reason: "PRINTの文字列リテラルが閉じていません。" };
-    }
-    if (argument.includes(",")) {
+    const itemParts = splitPrintItems(argument);
+    if (itemParts.hasTopLevelComma) {
       return {
         status: RowStatus.uninterpreted,
         reason: "PRINTのカンマ区切り形式は未対応です。",
         instruction: null
       };
     }
-    const parsed = parseExpression(argument);
-    if (parsed.status === "error") {
-      return { status: RowStatus.error, reason: "PRINTの式の書式が不正です。" };
-    }
-    if (parsed.status === "uninterpreted") {
-      return {
-        status: RowStatus.uninterpreted,
-        reason: "PRINTの式に未対応の関数が含まれています。",
-        instruction: null
-      };
+    const items = [];
+    for (const part of itemParts.parts) {
+      const item = parsePrintItem(part);
+      if (item.status !== RowStatus.understood) return item;
+      items.push(item.item);
     }
     return {
       status: RowStatus.understood,
-      instruction: {
-        type: "print",
-        items: [{ type: "expression", expression: parsed.expression }]
-      }
+      instruction: { type: "print", items }
     };
   }
 

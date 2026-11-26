@@ -126,6 +126,28 @@ test("PRINT evaluates numeric literals, variables, and expressions with number s
   ]);
 });
 
+test("PRINT semicolon-separated strings and expressions concatenate in order", () => {
+  const analysis = analyzeProgram(
+    '10 N=3\n' +
+    '20 PRINT "アタリ!!";N;"カイ"\n' +
+    '30 PRINT "A;B";"C""D";N+1\n' +
+    "40 END"
+  );
+  assert.ok(analysis.rows.every(row => row.status === RowStatus.understood));
+
+  let state = createExecutionState();
+  const output = [];
+  while (!state.done) {
+    const result = advanceExecution(analysis, state);
+    state = result.state;
+    if (result.event?.type === "print") output.push(result.event.value);
+  }
+  assert.deepEqual(output, ["アタリ!! 3 カイ", 'A;BC"D 4 ']);
+
+  const malformed = analyzeProgram('10 PRINT "A";;B');
+  assert.equal(malformed.rows[0].status, RowStatus.error);
+});
+
 test("PRINT comma-separated output remains uninterpreted and print expressions can fail at runtime", () => {
   const comma = analyzeProgram("10 PRINT A,B");
   assert.equal(comma.rows[0].status, RowStatus.uninterpreted);
