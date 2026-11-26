@@ -1,9 +1,16 @@
-# New8bitPC Windows MVP 1-A / 1-B / 1-C / 1-D / 1-E
+# New8bitPC Windows MVP (through 1-JB)
 
 This isolated prototype keeps each entered page's source text unchanged and
 derives line analysis and executable statements from committed pages. It
-supports string-literal `PRINT`, argument-less `CLS` to clear only the program
-output area, numeric-line `GOTO`, `REM` as a no-op, and `END` to stop execution.
+supports `PRINT` of string literals, numbers, and numeric expressions;
+argument-less `CLS` to clear only the program output area; numeric-line `GOTO`;
+`REM` as a no-op; and `END` to stop execution. PRINT items can be joined with
+`;`, and a trailing `;` suppresses the line break. String literals are output
+verbatim. Nonnegative numbers have one leading and one trailing space; negative
+numbers have their minus sign and one trailing space. Numeric conversion
+currently uses JavaScript's standard number-to-string format; fine details such
+as BASIC-compatible decimal and exponent formatting remain undecided.
+Comma-separated PRINT is uninterpreted.
 `CLS` is logged as one execution step and does not clear the execution log, step
 history, stop-policy state, or input controls. `CLS` with arguments is
 uninterpreted and not executed. Numeric variables and expressions can be
@@ -39,8 +46,8 @@ condition skips the THEN statement and advances to the next row. `THEN CLS 0`,
 and other THEN forms are not executable; unsupported forms remain
 uninterpreted, while malformed conditions and extra END text keep the existing
 error classification from `parseStatement`.
-`FOR...NEXT`, `GOSUB...RETURN`, and `PRINT` expressions remain outside this MVP
-subset.
+`FOR...NEXT`, `GOSUB...RETURN`, and comma-separated `PRINT` remain outside this
+MVP subset.
 
 MVP 1-D supports one numeric variable input in `INPUT A` or
 `INPUT "prompt";A` form. It pauses the worker for a dedicated input dialog,
