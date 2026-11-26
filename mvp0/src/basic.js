@@ -336,6 +336,27 @@ function evaluateExpression(expression, variables, depth = 0, randomState) {
     : { ok: false, error: "式の計算結果が数値の範囲外です。" };
 }
 
+function formatPrintNumber(value) {
+  const text = String(value);
+  return `${value >= 0 ? " " : ""}${text} `;
+}
+
+function evaluatePrintItems(items, variables, randomState) {
+  let value = "";
+  let nextRandomState = randomState;
+  for (const item of items) {
+    if (item.type === "string") {
+      value += item.value;
+      continue;
+    }
+    const evaluated = evaluateExpression(item.expression, variables, 0, nextRandomState);
+    if (!evaluated.ok) return evaluated;
+    value += formatPrintNumber(evaluated.value);
+    nextRandomState = evaluated.randomState;
+  }
+  return { ok: true, value, randomState: nextRandomState };
+}
+
 function parseAssignment(text) {
   const assignment = /^([A-Za-z][A-Za-z0-9]*)\s*=(.*)$/s.exec(text.trim());
   if (!assignment) return null;
@@ -619,15 +640,39 @@ function parseStatement(text) {
     if (/^"(?:[^"]|"")*"$/.test(argument)) {
       return {
         status: RowStatus.understood,
-        instruction: { type: "print", value: argument.slice(1, -1).replaceAll('""', '"') }
+        instruction: {
+          type: "print",
+          items: [{ type: "string", value: argument.slice(1, -1).replaceAll('""', '"') }]
+        }
       };
     }
     if (argument.startsWith('"')) {
       return { status: RowStatus.error, reason: "PRINTの文字列リテラルが閉じていません。" };
     }
+    if (argument.includes(",")) {
+      return {
+        status: RowStatus.uninterpreted,
+        reason: "PRINTのカンマ区切り形式は未対応です。",
+        instruction: null
+      };
+    }
+    const parsed = parseExpression(argument);
+    if (parsed.status === "error") {
+      return { status: RowStatus.error, reason: "PRINTの式の書式が不正です。" };
+    }
+    if (parsed.status === "uninterpreted") {
+      return {
+        status: RowStatus.uninterpreted,
+        reason: "PRINTの式に未対応の関数が含まれています。",
+        instruction: null
+      };
+    }
     return {
-      status: RowStatus.uninterpreted,
-      reason: "現在、PRINTは文字列リテラルのみ対応しています。"
+      status: RowStatus.understood,
+      instruction: {
+        type: "print",
+        items: [{ type: "expression", expression: parsed.expression }]
+      }
     };
   }
 
@@ -861,7 +906,23 @@ export function advanceExecution(analysis, state) {
       : `${row.status}：${row.reasons.join(" ")}`;
     event = { type: "skipped", row, label, step: steps };
   } else if (row.instruction.type === "print") {
-    event = { type: "print", row, value: row.instruction.value, step: steps };
+    const printed = evaluatePrintItems(
+      row.instruction.items,
+      state.variables,
+      state.randomState
+    );
+    if (!printed.ok) {
+      done = true;
+      event = {
+        type: "runtime-error",
+        row,
+        reason: printed.error,
+        step: steps
+      };
+    } else {
+      state = { ...state, randomState: printed.randomState };
+      event = { type: "print", row, value: printed.value, step: steps };
+    }
   } else if (row.instruction.type === "rem") {
     event = { type: "rem", row, step: steps };
   } else if (row.instruction.type === "cls") {
@@ -975,13 +1036,30 @@ export function advanceExecution(analysis, state) {
         step: steps
       };
       if (result && row.instruction.thenInstruction?.type === "print") {
-        event = {
-          type: "print",
-          row,
-          value: row.instruction.thenInstruction.value,
-          conditional: true,
-          step: steps
-        };
+        const printed = evaluatePrintItems(
+          row.instruction.thenInstruction.items,
+          variables,
+          state.randomState
+        );
+        if (!printed.ok) {
+          done = true;
+          event = {
+            type: "runtime-error",
+            row,
+            reason: printed.error,
+            conditional: true,
+            step: steps
+          };
+        } else {
+          state = { ...state, randomState: printed.randomState };
+          event = {
+            type: "print",
+            row,
+            value: printed.value,
+            conditional: true,
+            step: steps
+          };
+        }
       } else if (result && row.instruction.thenInstruction?.type === "cls") {
         event = {
           type: "cls",

@@ -79,19 +79,62 @@ test("unknown commands are reported and count as skipped execution steps", () =>
 
 test("unsupported syntax messages describe current support without changing classification", () => {
   const analysis = analyzeProgram(
-    "10 FOO\n20 PRINT A\n30 IF A$=1 THEN 100"
+    "10 FOO\n20 IF A$=1 THEN 100"
   );
   assert.deepEqual(analysis.rows.map(row => row.status), [
-    RowStatus.uninterpreted,
     RowStatus.uninterpreted,
     RowStatus.uninterpreted
   ]);
   assert.deepEqual(analysis.rows.map(row => row.reasons[0]), [
     "命令「FOO」は現在未対応です。",
-    "現在、PRINTは文字列リテラルのみ対応しています。",
     "このIF式の構文は現在未対応です。"
   ]);
   assert.equal(analysis.executable.length, 0);
+});
+
+test("PRINT evaluates numeric literals, variables, and expressions with number spacing", () => {
+  const analysis = analyzeProgram(
+    '10 PRINT "TEXT"\n' +
+    "20 PRINT 42\n" +
+    "30 A=5\n" +
+    "40 PRINT A\n" +
+    "50 PRINT A+1\n" +
+    "60 PRINT -2.5\n" +
+    "70 PRINT 1/3\n" +
+    "80 PRINT 1000000000000000000000\n" +
+    "90 PRINT .5\n" +
+    "100 END"
+  );
+  assert.ok(analysis.rows.every(row => row.status === RowStatus.understood));
+
+  let state = createExecutionState();
+  const output = [];
+  while (!state.done) {
+    const result = advanceExecution(analysis, state);
+    state = result.state;
+    if (result.event?.type === "print") output.push(result.event.value);
+  }
+  assert.deepEqual(output, [
+    "TEXT",
+    " 42 ",
+    " 5 ",
+    " 6 ",
+    "-2.5 ",
+    " 0.3333333333333333 ",
+    " 1e+21 ",
+    " 0.5 "
+  ]);
+});
+
+test("PRINT comma-separated output remains uninterpreted and print expressions can fail at runtime", () => {
+  const comma = analyzeProgram("10 PRINT A,B");
+  assert.equal(comma.rows[0].status, RowStatus.uninterpreted);
+  assert.equal(comma.rows[0].instruction, null);
+
+  const undefinedVariable = analyzeProgram("10 PRINT A");
+  const result = advanceExecution(undefinedVariable, createExecutionState());
+  assert.equal(result.event.type, "runtime-error");
+  assert.match(result.event.reason, /変数Aは未定義/);
 });
 
 test("REM is preserved as a no-op step and execution continues", () => {
@@ -474,9 +517,9 @@ test("the same INPUT attempts produce the same execution trace on rerun", () => 
   ));
 });
 
-test("IF THEN single PRINT and assignment execute in the same step when true", () => {
+test("IF THEN supports PRINT expressions and assignment in the same step when true", () => {
   const analysis = analyzeProgram(
-    '10 A=5\n20 IF A=5 THEN PRINT "OK"\n30 IF A=5 THEN A=A+1\n40 END'
+    '10 A=5\n20 IF A=5 THEN PRINT A+1\n30 IF A=5 THEN A=A+1\n40 END'
   );
   assert.ok(analysis.rows.every(row => row.status === RowStatus.understood));
   assert.deepEqual(analysis.raw, analysis.rawPages[0]);
@@ -489,7 +532,7 @@ test("IF THEN single PRINT and assignment execute in the same step when true", (
   const print = advanceExecution(analysis, state);
   state = print.state;
   assert.equal(print.event.type, "print");
-  assert.equal(print.event.value, "OK");
+  assert.equal(print.event.value, " 6 ");
   assert.equal(print.event.conditional, true);
   assert.equal(print.event.step, 2);
 
@@ -655,18 +698,18 @@ test("IF THEN supported statements retain parseStatement error classifications",
   const analysis = analyzeProgram(
     '10 IF A=1 THEN PRINT "BROKEN\n' +
     "20 IF A=1 THEN A=\n" +
-    "30 IF A=1 THEN PRINT A"
+    "30 IF A=1 THEN PRINT A+"
   );
   assert.deepEqual(analysis.rows.map(row => row.status), [
     RowStatus.error,
     RowStatus.error,
-    RowStatus.uninterpreted
+    RowStatus.error
   ]);
   assert.ok(analysis.rows.every(row => row.instruction === null));
   assert.equal(analysis.executable.length, 0);
   assert.match(analysis.rows[0].reasons.join(" "), /閉じていません/);
   assert.match(analysis.rows[1].reasons.join(" "), /代入式の書式/);
-  assert.match(analysis.rows[2].reasons.join(" "), /未対応/);
+  assert.match(analysis.rows[2].reasons.join(" "), /PRINTの式の書式/);
 });
 
 test("unsupported IF THEN forms are uninterpreted and malformed END/conditions are errors", () => {
@@ -690,7 +733,7 @@ test("unsupported IF THEN forms are uninterpreted and malformed END/conditions a
   assert.match(analysis.rows[3].reasons.join(" "), /IF式の書式/);
 });
 
-test("malformed and unsupported rows are excluded while execution reaches AFTER and END", () => {
+test("malformed rows are excluded while PRINT variables and later rows execute", () => {
   const analysis = analyzeProgram(
     '10 A=1\n' +
     '20 PRINT "BROKEN\n' +
@@ -704,14 +747,13 @@ test("malformed and unsupported rows are excluded while execution reaches AFTER 
     RowStatus.understood,
     RowStatus.error,
     RowStatus.error,
-    RowStatus.uninterpreted,
+    RowStatus.understood,
     RowStatus.understood,
     RowStatus.understood
   ]);
   assert.match(analysis.rows[1].reasons.join(" "), /文字列リテラルが閉じていません/);
   assert.match(analysis.rows[2].reasons.join(" "), /代入式の書式/);
-  assert.match(analysis.rows[3].reasons.join(" "), /文字列リテラルのみ対応/);
-  assert.deepEqual(analysis.executable.map(row => row.lineNumber), [10, 50, 60]);
+  assert.deepEqual(analysis.executable.map(row => row.lineNumber), [10, 40, 50, 60]);
 
   let state = createExecutionState();
   const events = [];
@@ -727,14 +769,14 @@ test("malformed and unsupported rows are excluded while execution reaches AFTER 
       ["assign", 10],
       ["skipped", 20],
       ["skipped", 30],
-      ["skipped", 40],
+      ["print", 40],
       ["print", 50],
       ["end", 60]
     ]
   );
   assert.deepEqual(
     events.filter(event => event.type === "print").map(event => event.value),
-    ["AFTER"]
+    [" 1 ", "AFTER"]
   );
   assert.equal(state.done, true);
 });
@@ -1206,11 +1248,12 @@ test("malformed assignment expressions and LET syntax are errors", () => {
   assert.match(analysis.rows[1].reasons.join(" "), /LETの代入先または式/);
 });
 
-test("expression support does not reinterpret PRINT or out-of-scope commands", () => {
+test("PRINT expressions do not enable comma output or out-of-scope commands", () => {
   const analysis = analyzeProgram(
-    '10 PRINT "A+B"\n20 PRINT A+1\n30 INPUT A\n40 FOO'
+    '10 PRINT "A+B"\n20 PRINT A+1\n30 PRINT A,B\n40 INPUT A\n50 FOO'
   );
   assert.deepEqual(analysis.rows.map(row => row.status), [
+    RowStatus.understood,
     RowStatus.understood,
     RowStatus.uninterpreted,
     RowStatus.understood,
