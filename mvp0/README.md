@@ -23,8 +23,9 @@ uninterpreted. These are MVP input rules, not claims about N88-BASIC hardware.
 The expression subset supports numeric literals, unary minus,
 parentheses, `+`, `-`, `*`, `/`, and comparisons (`=`, `<>`, `<`, `<=`, `>`,
 `>=`). The numeric function `INT(expression)` returns the greatest integer less
-than or equal to its argument (equivalent to `Math.floor`), including within
-larger expressions and `IF` conditions. Expression depth is limited to 64.
+than or equal to its argument (equivalent to `Math.floor`), and `ABS(expression)`
+returns its absolute value. Both can be used within larger expressions and `IF`
+conditions. Expression depth is limited to 64.
 `RND(1)` returns a random value greater than or equal to `0` and less than `1`.
 `RANDOMIZE expression` uses the expression rounded down to an integer as the
 seed. `RANDOMIZE` without an argument uses a newly acquired seed for each run

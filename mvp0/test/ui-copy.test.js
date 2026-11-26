@@ -39,7 +39,7 @@ test("the approved brand and concept copy appears in its own section", () => {
   assert.ok(footer, "supported-scope summary exists");
   for (const phrase of [
     "文字列PRINT",
-    "数値代入・式（INT／RND／RANDOMIZE）",
+    "数値代入・式（INT／ABS／RND／RANDOMIZE）",
     "数値INPUT",
     "制御命令（GOTO／REM／END）",
     "IFのTHEN後は、行番号・単一PRINT・単一代入・単一CLS・単一END",

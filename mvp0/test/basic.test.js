@@ -126,6 +126,25 @@ test("PRINT evaluates numeric literals, variables, and expressions with number s
   ]);
 });
 
+test("PRINT evaluates ABS expressions", () => {
+  const analysis = analyzeProgram(
+    "10 A=-5\n" +
+    "20 PRINT ABS(A)\n" +
+    "30 PRINT ABS(-2.5)+1\n" +
+    "40 END"
+  );
+  assert.ok(analysis.rows.every(row => row.status === RowStatus.understood));
+
+  let state = createExecutionState();
+  const output = [];
+  while (!state.done) {
+    const result = advanceExecution(analysis, state);
+    state = result.state;
+    if (result.event?.type === "print") output.push(result.event.value);
+  }
+  assert.deepEqual(output, [" 5 ", " 3.5 "]);
+});
+
 test("PRINT semicolon-separated strings and expressions concatenate in order", () => {
   const analysis = analyzeProgram(
     '10 N=3\n' +

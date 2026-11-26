@@ -193,7 +193,7 @@ class ExpressionParser {
       this.hasUnsupportedFunction = true;
       return { type: "unsupported-function" };
     }
-    if (name !== "INT") {
+    if (name !== "INT" && name !== "ABS") {
       let depth = 1;
       while (this.position < this.tokens.length) {
         const token = this.tokens[this.position];
@@ -303,7 +303,10 @@ function evaluateExpression(expression, variables, depth = 0, randomState) {
     }
     const argument = evaluateExpression(expression.argument, variables, depth + 1, generator);
     if (!argument.ok) return argument;
-    return { ok: true, value: Math.floor(argument.value), randomState: argument.randomState };
+    const value = expression.name === "INT"
+      ? Math.floor(argument.value)
+      : Math.abs(argument.value);
+    return { ok: true, value, randomState: argument.randomState };
   }
   if (expression.type === "unary-minus") {
     const operand = evaluateExpression(expression.operand, variables, depth + 1, generator);
