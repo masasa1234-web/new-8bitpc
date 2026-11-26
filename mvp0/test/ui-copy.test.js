@@ -61,6 +61,10 @@ test("execution-log empty-state copy follows log and stop-policy display behavio
   assert.match(appJs, /PRINT出力もINPUT待機もない/);
 });
 
+test("monitor rendering respects the PRINT newline flag", () => {
+  assert.match(appJs, /event\.newline \? "\\n" : ""/);
+});
+
 test("IF THEN CLS and stop-policy scope stay aligned in both READMEs", () => {
   assert.match(japaneseReadme, /`IF 式 THEN CLS`/);
   assert.match(japaneseReadme, /`THEN CLS 0`/);

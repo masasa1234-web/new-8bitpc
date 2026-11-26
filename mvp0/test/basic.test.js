@@ -148,6 +148,30 @@ test("PRINT semicolon-separated strings and expressions concatenate in order", (
   assert.equal(malformed.rows[0].status, RowStatus.error);
 });
 
+test("PRINT trailing semicolon suppresses line breaks across consecutive events", () => {
+  const analysis = analyzeProgram(
+    "10 A=5\n" +
+    "20 PRINT A;\n" +
+    '30 PRINT " apples";\n' +
+    "40 PRINT 2\n" +
+    '50 PRINT "!"\n' +
+    "60 END"
+  );
+  assert.ok(analysis.rows.every(row => row.status === RowStatus.understood));
+
+  let state = createExecutionState();
+  const output = [];
+  while (!state.done) {
+    const result = advanceExecution(analysis, state);
+    state = result.state;
+    if (result.event?.type === "print") {
+      output.push(`${result.event.value}${result.event.newline ? "\n" : ""}`);
+    }
+  }
+  assert.equal(output.join(""), " 5  apples 2 \n!\n");
+  assert.deepEqual(output, [" 5 ", " apples", " 2 \n", "!\n"]);
+});
+
 test("PRINT comma-separated output remains uninterpreted and print expressions can fail at runtime", () => {
   const comma = analyzeProgram("10 PRINT A,B");
   assert.equal(comma.rows[0].status, RowStatus.uninterpreted);

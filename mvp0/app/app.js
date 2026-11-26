@@ -533,7 +533,7 @@ worker.addEventListener("message", ({ data }) => {
       if (event.type === "cls") {
         monitorScreen.textContent = "";
       } else if (event.type === "print") {
-        monitorScreen.append(document.createTextNode(`${event.value}\n`));
+        monitorScreen.append(document.createTextNode(`${event.value}${event.newline ? "\n" : ""}`));
         monitorScreen.scrollTop = monitorScreen.scrollHeight;
       }
     }

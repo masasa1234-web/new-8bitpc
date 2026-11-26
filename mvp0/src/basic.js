@@ -554,7 +554,8 @@ function splitPrintItems(text) {
     }
   }
   parts.push(text.slice(start));
-  return { parts, hasTopLevelComma };
+  const suppressNewline = parts.length > 1 && parts.at(-1).trim() === "";
+  return { parts, hasTopLevelComma, suppressNewline };
 }
 
 function parsePrintItem(text) {
@@ -710,14 +711,17 @@ function parseStatement(text) {
       };
     }
     const items = [];
-    for (const part of itemParts.parts) {
+    const parts = itemParts.suppressNewline
+      ? itemParts.parts.slice(0, -1)
+      : itemParts.parts;
+    for (const part of parts) {
       const item = parsePrintItem(part);
       if (item.status !== RowStatus.understood) return item;
       items.push(item.item);
     }
     return {
       status: RowStatus.understood,
-      instruction: { type: "print", items }
+      instruction: { type: "print", items, newline: !itemParts.suppressNewline }
     };
   }
 
@@ -966,7 +970,13 @@ export function advanceExecution(analysis, state) {
       };
     } else {
       state = { ...state, randomState: printed.randomState };
-      event = { type: "print", row, value: printed.value, step: steps };
+      event = {
+        type: "print",
+        row,
+        value: printed.value,
+        newline: row.instruction.newline,
+        step: steps
+      };
     }
   } else if (row.instruction.type === "rem") {
     event = { type: "rem", row, step: steps };
@@ -1101,6 +1111,7 @@ export function advanceExecution(analysis, state) {
             type: "print",
             row,
             value: printed.value,
+            newline: row.instruction.thenInstruction.newline,
             conditional: true,
             step: steps
           };
