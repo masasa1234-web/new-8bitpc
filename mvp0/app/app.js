@@ -308,6 +308,7 @@ function createLogEntry(event) {
     }${
       event.type === "print" ? "PRINT" :
       event.type === "cls" ? "CLS（画面消去）" :
+      event.type === "locate" ? `LOCATE ${event.x},${event.y}` :
       event.type === "goto" ? `GOTO ${event.targetLine}` :
       event.type === "rem" ? "REM（no-op）" :
       event.type === "assign" ? `代入 ${event.variable} = ${event.value}` :
@@ -530,11 +531,8 @@ worker.addEventListener("message", ({ data }) => {
     stepCount.textContent = String(data.steps);
     addLogEntries(data.events);
     for (const event of data.events) {
-      if (event.type === "cls") {
-        monitorScreen.textContent = "";
-      } else if (event.type === "print") {
-        monitorScreen.append(document.createTextNode(`${event.value}${event.newline ? "\n" : ""}`));
-        monitorScreen.scrollTop = monitorScreen.scrollHeight;
+      if (event.screen) {
+        monitorScreen.textContent = event.screen.join("\n");
       }
     }
     return;

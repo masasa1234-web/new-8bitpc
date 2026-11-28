@@ -53,6 +53,126 @@ test("the two-line sample is understood and executes in BASIC line order", () =>
   assert.equal(second.state.position, 0);
 });
 
+test("execution starts with an empty 80 by 25 screen and cursor at the origin", () => {
+  const state = createExecutionState();
+  assert.equal(state.screenWidth, 80);
+  assert.equal(state.screenHeight, 25);
+  assert.equal(state.cursorX, 0);
+  assert.equal(state.cursorY, 0);
+  assert.equal(state.screenBuffer.length, 25);
+  assert.ok(state.screenBuffer.every(row =>
+    row.length === 80 && row.every(character => character === " ")
+  ));
+});
+
+test("LOCATE supports explicit, omitted, and current-row coordinates", () => {
+  const analysis = analyzeProgram(
+    '10 LOCATE 20,5\n' +
+    '20 PRINT "A";\n' +
+    '30 LOCATE ,8\n' +
+    '40 PRINT "B";\n' +
+    '50 LOCATE 10\n' +
+    '60 PRINT "C";\n' +
+    "70 END"
+  );
+  assert.ok(analysis.rows.every(row => row.status === RowStatus.understood));
+
+  let state = createExecutionState();
+  const locations = [];
+  while (!state.done) {
+    const result = advanceExecution(analysis, state);
+    state = result.state;
+    if (result.event.type === "locate") {
+      locations.push([result.event.x, result.event.y]);
+    }
+  }
+  assert.deepEqual(locations, [[20, 5], [0, 8], [10, 8]]);
+  assert.equal(state.screenBuffer[5][20], "A");
+  assert.equal(state.screenBuffer[8][0], "B");
+  assert.equal(state.screenBuffer[8][10], "C");
+  assert.deepEqual([state.cursorX, state.cursorY], [11, 8]);
+});
+
+test("LOCATE evaluates numeric variables for coordinates", () => {
+  const analysis = analyzeProgram(
+    '10 X=7:Y=4\n' +
+    "20 LOCATE X,Y\n" +
+    '30 PRINT "P";\n' +
+    "40 END"
+  );
+  let state = createExecutionState();
+  while (!state.done) state = advanceExecution(analysis, state).state;
+  assert.equal(state.screenBuffer[4][7], "P");
+  assert.deepEqual([state.cursorX, state.cursorY], [8, 4]);
+});
+
+test("PRINT overwrites cells and advances or wraps the virtual cursor", () => {
+  const overwrite = analyzeProgram(
+    '10 PRINT "ABCDE";\n' +
+    "20 LOCATE 1,0\n" +
+    '30 PRINT "xy";\n' +
+    "40 END"
+  );
+  let state = createExecutionState();
+  while (!state.done) state = advanceExecution(overwrite, state).state;
+  assert.equal(state.screenBuffer[0].slice(0, 5).join(""), "AxyDE");
+  assert.deepEqual([state.cursorX, state.cursorY], [3, 0]);
+
+  const newline = analyzeProgram('10 LOCATE 4,2\n20 PRINT "X"');
+  state = advanceExecution(newline, createExecutionState()).state;
+  const printed = advanceExecution(newline, state);
+  assert.equal(printed.state.screenBuffer[2][4], "X");
+  assert.deepEqual([printed.state.cursorX, printed.state.cursorY], [0, 3]);
+
+  const scroll = analyzeProgram('10 LOCATE 0,24\n20 PRINT "END"');
+  state = createExecutionState();
+  state = advanceExecution(scroll, state).state;
+  state = advanceExecution(scroll, state).state;
+  assert.equal(state.screenBuffer[23].slice(0, 3).join(""), "END");
+  assert.ok(state.screenBuffer[24].every(character => character === " "));
+  assert.deepEqual([state.cursorX, state.cursorY], [0, 24]);
+});
+
+test("CLS clears the entire virtual screen, resets the cursor, and permits redraw", () => {
+  const analysis = analyzeProgram(
+    '10 LOCATE 20,5:PRINT "OLD"\n' +
+    "20 CLS\n" +
+    '30 LOCATE 10,10:PRINT "NEW";\n' +
+    "40 END"
+  );
+  let state = createExecutionState();
+  let clearEvent;
+  while (!state.done) {
+    const result = advanceExecution(analysis, state);
+    state = result.state;
+    if (result.event.type === "cls") clearEvent = result.event;
+  }
+  assert.deepEqual([clearEvent.screen.length, clearEvent.screen[0].length], [25, 80]);
+  assert.ok(clearEvent.screen.every(row => row === " ".repeat(80)));
+  assert.equal(state.screenBuffer[10].slice(10, 13).join(""), "NEW");
+  assert.equal(state.screenBuffer[5].includes("O"), false);
+  assert.deepEqual([state.cursorX, state.cursorY], [13, 10]);
+});
+
+test("LOCATE rejects coordinates outside the fixed screen without clamping", () => {
+  for (const [source, reason] of [
+    ["10 LOCATE 80,0", /X座標80は0～79の範囲外/],
+    ["10 LOCATE 0,25", /Y座標25は0～24の範囲外/],
+    ["10 LOCATE -1,0", /X座標-1は0～79の範囲外/]
+  ]) {
+    const result = advanceExecution(analyzeProgram(source), createExecutionState());
+    assert.equal(result.event.type, "runtime-error");
+    assert.match(result.event.reason, reason);
+    assert.equal(result.state.done, true);
+  }
+});
+
+test("LOCATE cursor-switch syntax remains uninterpreted", () => {
+  const analysis = analyzeProgram("10 LOCATE 1,2,0");
+  assert.equal(analysis.rows[0].status, RowStatus.uninterpreted);
+  assert.match(analysis.rows[0].reasons[0], /カーソルスイッチ/);
+});
+
 test("colon-separated statements execute in order without splitting string literals", () => {
   const analysis = analyzeProgram('10 PRINT "A:B":A=2:PRINT A');
   assert.equal(analysis.rows[0].status, RowStatus.understood);
@@ -143,9 +263,10 @@ test("unsupported statements in a GOSUB line are skipped through its RETURN", ()
     if (result.event) events.push(result.event);
   }
   assert.deepEqual(events.map(event => event.type), [
-    "gosub", "skipped", "skipped", "return", "print", "end"
+    "gosub", "locate", "skipped", "return", "print", "end"
   ]);
-  assert.match(events[1].label, /LOCATE/);
+  assert.equal(events[1].x, 1);
+  assert.equal(events[1].y, 1);
   assert.match(events[2].label, /PRINT USING/);
   assert.equal(events[4].value, "DONE");
 
@@ -162,7 +283,7 @@ test("unsupported statements in a GOSUB line are skipped through its RETURN", ()
     if (result.event) conditionalEvents.push(result.event);
   }
   assert.deepEqual(conditionalEvents.map(event => event.type), [
-    "gosub", "if", "skipped", "skipped", "return", "end"
+    "gosub", "if", "locate", "skipped", "return", "end"
   ]);
 });
 
@@ -181,8 +302,9 @@ test("IF THEN colon-separated tails run only when the condition is true", () => 
     if (result.event) events.push(result.event);
   }
   assert.deepEqual(events.map(event => event.type), [
-    "if", "skipped", "print", "gosub", "return", "if", "end"
+    "if", "locate", "print", "gosub", "return", "if", "end"
   ]);
+  assert.deepEqual([events[1].x, events[1].y], [1, 1]);
   assert.equal(events[2].value, "IN");
 });
 

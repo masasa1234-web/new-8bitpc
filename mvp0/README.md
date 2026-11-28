@@ -1,9 +1,10 @@
-# New8bitPC Windows MVP (through 1-JB)
+# New8bitPC Windows MVP (through 1-JC)
 
 This isolated prototype keeps each entered page's source text unchanged and
 derives line analysis and executable statements from committed pages. It
 supports `PRINT` of string literals, numbers, and numeric expressions;
-argument-less `CLS` to clear only the program output area; numeric-line `GOTO`,
+`LOCATE` on a fixed 80-column by 25-row text screen; argument-less `CLS` to
+clear that screen; numeric-line `GOTO`,
 `GOSUB`, and argument-less `RETURN`; `REM` as a no-op; and `END` to stop
 execution. Colon-separated statements execute in order, while colons inside
 string literals are preserved. An unsupported or malformed statement in a
@@ -83,7 +84,7 @@ incomplete state.
 
 The footer summarizes supported categories; detailed syntax and limitations
 are described here. In particular, the THEN part of `IF` supports a line number,
-a single `PRINT`, assignment, `CLS`, or `END`. Supported statements are not generated
+a single `PRINT`, assignment, `LOCATE`, `CLS`, or `END`. Supported statements are not generated
 from parser logic because the parser has no shared capability metadata.
 
 The follow-up stage labels after MVP 1-E (`mvp1e-closed`) are 1-F (`df235b7`,
@@ -128,8 +129,15 @@ server URL uses port `4173`; changing ports opens a separate browser storage
 area. Export JSON before switching ports and import it at the new URL.
 Undo/redo is not included.
 
-The monitor displays program output. `CLS` clears only this output area. The
-execution log is separate, retains each CLS step, and shows visited lines, step
+The monitor displays a fixed 80-column by 25-row text screen. Coordinates are
+zero-based: `LOCATE X,Y` sets both coordinates, `LOCATE ,Y` sets X to zero, and
+`LOCATE X` keeps the current row. Coordinates must be integers within the
+screen; an invalid coordinate stops execution with a runtime error. PRINT
+overwrites characters from the cursor, moves to the next row on newline, and
+scrolls the screen when advancing past the bottom. `CLS` clears all cells and
+resets the cursor to `(0,0)`. The optional LOCATE cursor switch, `WIDTH`,
+`CONSOLE`, `SCREEN`, and `PRINT USING` are not implemented. The execution log
+is separate, retains each LOCATE and CLS step, and shows visited lines, step
 numbers, and skipped-row reasons.
 
 ## Execution safeguards (temporary MVP settings)

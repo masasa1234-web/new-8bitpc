@@ -6,6 +6,8 @@ export const RowStatus = Object.freeze({
 });
 
 const MAX_EXPRESSION_DEPTH = 64;
+const DEFAULT_SCREEN_WIDTH = 80;
+const DEFAULT_SCREEN_HEIGHT = 25;
 export const DEFAULT_RANDOM_SEED = 0x2f6e2b1;
 export const TEST_RANDOM_SEED = 0x12345678;
 
@@ -360,6 +362,167 @@ function evaluatePrintItems(items, variables, randomState) {
   return { ok: true, value, randomState: nextRandomState };
 }
 
+function createScreenBuffer(width = DEFAULT_SCREEN_WIDTH, height = DEFAULT_SCREEN_HEIGHT) {
+  return Array.from({ length: height }, () => Array(width).fill(" "));
+}
+
+function getScreenRows(screenBuffer) {
+  return screenBuffer.map(row => row.join(""));
+}
+
+function nextScreenRow(screenBuffer, cursorX, cursorY, width, height) {
+  cursorX = 0;
+  cursorY += 1;
+  if (cursorY >= height) {
+    screenBuffer.shift();
+    screenBuffer.push(Array(width).fill(" "));
+    cursorY = height - 1;
+  }
+  return { cursorX, cursorY };
+}
+
+function writeScreenText(state, text, newline) {
+  const screenWidth = state.screenWidth ?? DEFAULT_SCREEN_WIDTH;
+  const screenHeight = state.screenHeight ?? DEFAULT_SCREEN_HEIGHT;
+  const screenBuffer = (state.screenBuffer ?? createScreenBuffer(screenWidth, screenHeight))
+    .map(row => [...row]);
+  let cursorX = state.cursorX ?? 0;
+  let cursorY = state.cursorY ?? 0;
+  let wrappedAtEnd = false;
+
+  for (const character of text) {
+    screenBuffer[cursorY][cursorX] = character;
+    if (cursorX === screenWidth - 1) {
+      ({ cursorX, cursorY } = nextScreenRow(
+        screenBuffer,
+        cursorX,
+        cursorY,
+        screenWidth,
+        screenHeight
+      ));
+      wrappedAtEnd = true;
+    } else {
+      cursorX += 1;
+      wrappedAtEnd = false;
+    }
+  }
+
+  if (newline && !wrappedAtEnd) {
+    ({ cursorX, cursorY } = nextScreenRow(
+      screenBuffer,
+      cursorX,
+      cursorY,
+      screenWidth,
+      screenHeight
+    ));
+  }
+
+  return { screenBuffer, cursorX, cursorY, screenWidth, screenHeight };
+}
+
+function clearScreen(state) {
+  const screenWidth = state.screenWidth ?? DEFAULT_SCREEN_WIDTH;
+  const screenHeight = state.screenHeight ?? DEFAULT_SCREEN_HEIGHT;
+  return {
+    screenBuffer: createScreenBuffer(screenWidth, screenHeight),
+    cursorX: 0,
+    cursorY: 0,
+    screenWidth,
+    screenHeight
+  };
+}
+
+function parseLocateStatement(argument) {
+  const parts = [];
+  let start = 0;
+  let depth = 0;
+  for (let index = 0; index < argument.length; index += 1) {
+    if (argument[index] === "(") depth += 1;
+    else if (argument[index] === ")") depth -= 1;
+    else if (argument[index] === "," && depth === 0) {
+      parts.push(argument.slice(start, index).trim());
+      start = index + 1;
+    }
+  }
+  parts.push(argument.slice(start).trim());
+  if (parts.length > 2) {
+    return {
+      status: RowStatus.uninterpreted,
+      reason: "LOCATEのカーソルスイッチは現在未対応です。",
+      instruction: null
+    };
+  }
+
+  const xText = parts[0] ?? "";
+  const yText = parts.length > 1 ? parts[1] : "";
+  const x = xText ? parseExpression(xText) : {
+    status: "understood",
+    expression: { type: "number", value: 0 }
+  };
+  const y = yText ? parseExpression(yText) : null;
+  if (x.status !== "understood" || (y && y.status !== "understood")) {
+    const status = x.status === "error" || y?.status === "error"
+      ? RowStatus.error
+      : RowStatus.uninterpreted;
+    return {
+      status,
+      reason: "LOCATEの座標式が未対応または不正です。",
+      instruction: null
+    };
+  }
+  return {
+    status: RowStatus.understood,
+    instruction: {
+      type: "locate",
+      xExpression: x.expression,
+      yExpression: y?.expression ?? null
+    }
+  };
+}
+
+function evaluateLocate(instruction, state) {
+  const variables = state.variables ?? {};
+  const x = evaluateExpression(
+    instruction.xExpression,
+    variables,
+    0,
+    state.randomState
+  );
+  if (!x.ok) return x;
+  const y = instruction.yExpression
+    ? evaluateExpression(
+      instruction.yExpression,
+      variables,
+      0,
+      x.randomState
+    )
+    : { ok: true, value: state.cursorY ?? 0, randomState: x.randomState };
+  if (!y.ok) return y;
+  if (!Number.isInteger(x.value) || !Number.isInteger(y.value)) {
+    return { ok: false, error: "LOCATEの座標は整数で指定してください。" };
+  }
+  const screenWidth = state.screenWidth ?? DEFAULT_SCREEN_WIDTH;
+  const screenHeight = state.screenHeight ?? DEFAULT_SCREEN_HEIGHT;
+  if (x.value < 0 || x.value >= screenWidth) {
+    return {
+      ok: false,
+      error: `LOCATEのX座標${x.value}は0～${screenWidth - 1}の範囲外です。`
+    };
+  }
+  if (y.value < 0 || y.value >= screenHeight) {
+    return {
+      ok: false,
+      error: `LOCATEのY座標${y.value}は0～${screenHeight - 1}の範囲外です。`
+    };
+  }
+  return {
+    ok: true,
+    x: x.value,
+    y: y.value,
+    randomState: y.randomState
+  };
+}
+
 function parseAssignment(text) {
   const assignment = /^([A-Za-z][A-Za-z0-9]*)\s*=(.*)$/s.exec(text.trim());
   if (!assignment) return null;
@@ -551,7 +714,7 @@ function parseIfStatement(text, thenTail = []) {
       reason: `IFのTHEN後の文は未対応です。${thenStatement.reason ?? ""}`.trim()
     };
   }
-  if (!["print", "assign", "cls", "end"].includes(thenStatement.instruction?.type)) {
+  if (!["print", "assign", "cls", "locate", "end"].includes(thenStatement.instruction?.type)) {
     return {
       status: RowStatus.uninterpreted,
       reason: "IFのTHEN後は単一のPRINT・代入・CLS・ENDのみ対応しています。",
@@ -727,6 +890,10 @@ function parseStatement(text) {
       status: RowStatus.understood,
       instruction: { type: "cls" }
     };
+  }
+
+  if (command === "LOCATE") {
+    return parseLocateStatement(argument);
   }
 
   if (command === "END") {
@@ -1106,6 +1273,11 @@ export function createExecutionState(options = {}) {
     statementIndex: 0,
     pendingStatements: [],
     callStack: [],
+    cursorX: 0,
+    cursorY: 0,
+    screenWidth: DEFAULT_SCREEN_WIDTH,
+    screenHeight: DEFAULT_SCREEN_HEIGHT,
+    screenBuffer: createScreenBuffer(),
     steps: 0,
     done: false,
     variables: {},
@@ -1205,19 +1377,55 @@ export function advanceExecution(analysis, state) {
         step: steps
       };
     } else {
-      state = { ...state, randomState: printed.randomState };
+      state = {
+        ...state,
+        ...writeScreenText(state, printed.value, row.instruction.newline),
+        randomState: printed.randomState
+      };
       event = {
         type: "print",
         row,
         value: printed.value,
         newline: row.instruction.newline,
+        screen: getScreenRows(state.screenBuffer),
         step: steps
       };
     }
   } else if (row.instruction.type === "rem") {
     event = { type: "rem", row, step: steps };
   } else if (row.instruction.type === "cls") {
-    event = { type: "cls", row, step: steps };
+    state = { ...state, ...clearScreen(state) };
+    event = {
+      type: "cls",
+      row,
+      screen: getScreenRows(state.screenBuffer),
+      step: steps
+    };
+  } else if (row.instruction.type === "locate") {
+    const located = evaluateLocate(row.instruction, state);
+    if (!located.ok) {
+      done = true;
+      event = {
+        type: "runtime-error",
+        row,
+        reason: located.error,
+        step: steps
+      };
+    } else {
+      state = {
+        ...state,
+        cursorX: located.x,
+        cursorY: located.y,
+        randomState: located.randomState
+      };
+      event = {
+        type: "locate",
+        row,
+        x: located.x,
+        y: located.y,
+        step: steps
+      };
+    }
   } else if (row.instruction.type === "randomize") {
     let randomSeed;
     let seedSource;
@@ -1372,20 +1580,31 @@ export function advanceExecution(analysis, state) {
             step: steps
           };
         } else {
-          state = { ...state, randomState: printed.randomState };
+          state = {
+            ...state,
+            ...writeScreenText(
+              state,
+              printed.value,
+              row.instruction.thenInstruction.newline
+            ),
+            randomState: printed.randomState
+          };
           event = {
             type: "print",
             row,
             value: printed.value,
             newline: row.instruction.thenInstruction.newline,
+            screen: getScreenRows(state.screenBuffer),
             conditional: true,
             step: steps
           };
         }
       } else if (result && row.instruction.thenInstruction?.type === "cls") {
+        state = { ...state, ...clearScreen(state) };
         event = {
           type: "cls",
           row,
+          screen: getScreenRows(state.screenBuffer),
           conditional: true,
           step: steps
         };
@@ -1422,6 +1641,33 @@ export function advanceExecution(analysis, state) {
             row,
             variable: assignment.variable,
             value: assigned.value,
+            conditional: true,
+            step: steps
+          };
+        }
+      } else if (result && row.instruction.thenInstruction?.type === "locate") {
+        const located = evaluateLocate(row.instruction.thenInstruction, state);
+        if (!located.ok) {
+          done = true;
+          event = {
+            type: "runtime-error",
+            row,
+            reason: located.error,
+            conditional: true,
+            step: steps
+          };
+        } else {
+          state = {
+            ...state,
+            cursorX: located.x,
+            cursorY: located.y,
+            randomState: located.randomState
+          };
+          event = {
+            type: "locate",
+            row,
+            x: located.x,
+            y: located.y,
             conditional: true,
             step: steps
           };

@@ -4,6 +4,7 @@ import { readFileSync } from "node:fs";
 
 const html = readFileSync(new URL("../app/index.html", import.meta.url), "utf8");
 const appJs = readFileSync(new URL("../app/app.js", import.meta.url), "utf8");
+const styles = readFileSync(new URL("../app/styles.css", import.meta.url), "utf8");
 const japaneseReadme = readFileSync(new URL("../README.ja.md", import.meta.url), "utf8");
 const englishReadme = readFileSync(new URL("../README.md", import.meta.url), "utf8");
 
@@ -41,8 +42,9 @@ test("the approved brand and concept copy appears in its own section", () => {
     "文字列PRINT",
     "数値代入・式（INT／ABS／RND／RANDOMIZE）",
     "数値INPUT",
-    "制御命令（GOTO／REM／END）",
-    "IFのTHEN後は、行番号・単一PRINT・単一代入・単一CLS・単一END",
+    "LOCATE（80桁×25行）",
+    "制御命令（GOTO／GOSUB／RETURN／REM／END）",
+    "IFのTHEN後は、行番号・単一PRINT・単一代入・単一LOCATE・単一CLS・単一END",
     "細かな書式・制限はREADMEを参照"
   ]) {
     assert.ok(footer[1].includes(phrase), `supported-scope summary includes: ${phrase}`);
@@ -61,8 +63,12 @@ test("execution-log empty-state copy follows log and stop-policy display behavio
   assert.match(appJs, /PRINT出力もINPUT待機もない/);
 });
 
-test("monitor rendering respects the PRINT newline flag", () => {
-  assert.match(appJs, /event\.newline \? "\\n" : ""/);
+test("monitor rendering displays the virtual screen buffer without wrapping columns", () => {
+  assert.match(appJs, /monitorScreen\.textContent = event\.screen\.join\("\\n"\);/);
+  assert.match(appJs, /event\.type === "locate" \? `LOCATE \$\{event\.x\},\$\{event\.y\}`/);
+  assert.match(styles, /max-height: min\(600px, 60vh\);/);
+  assert.match(styles, /white-space: pre;\s+overflow-wrap: normal;/);
+  assert.doesNotMatch(appJs, /monitorScreen\.scrollTop = monitorScreen\.scrollHeight;/);
 });
 
 test("IF THEN CLS and stop-policy scope stay aligned in both READMEs", () => {
@@ -75,7 +81,7 @@ test("IF THEN CLS and stop-policy scope stay aligned in both READMEs", () => {
 test("IF THEN END scope and conditional END log are documented", () => {
   assert.match(
     html,
-    /<footer>[^<]*IFのTHEN後は、行番号・単一PRINT・単一代入・単一CLS・単一END[^<]*<\/footer>/
+    /<footer>[^<]*IFのTHEN後は、行番号・単一PRINT・単一代入・単一LOCATE・単一CLS・単一END[^<]*<\/footer>/
   );
   assert.match(japaneseReadme, /`IF 式 THEN END`/);
   assert.match(japaneseReadme, /`THEN END`に余分な内容がある場合.*誤り/);
