@@ -205,6 +205,28 @@ test("REM consumes the remaining colon-separated text on its line", () => {
   assert.deepEqual(events.map(event => event.type), ["assign", "rem", "end"]);
 });
 
+test("apostrophe REM ignores later colons but not apostrophes inside strings", () => {
+  const analysis = analyzeProgram(
+    `10 PRINT "DON'T":A=1 ' COMMENT:PRINT "NOT RUN"\n` +
+    `20 PRINT "A'B"`
+  );
+  assert.equal(analysis.rows[0].status, RowStatus.understood);
+  assert.equal(analysis.rows[0].statements.length, 3);
+
+  let state = createExecutionState();
+  const events = [];
+  while (!state.done) {
+    const result = advanceExecution(analysis, state);
+    state = result.state;
+    if (result.event) events.push(result.event);
+  }
+  assert.deepEqual(events.map(event => event.type), [
+    "print", "assign", "rem", "print"
+  ]);
+  assert.equal(events[0].value, "DON'T");
+  assert.equal(events[3].value, "A'B");
+});
+
 test("GOSUB and RETURN preserve multi-statement return points and nested calls", () => {
   const analysis = analyzeProgram(
     '10 A=0:GOSUB 100:PRINT "AFTER"\n' +

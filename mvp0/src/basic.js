@@ -1250,6 +1250,11 @@ function splitStatements(text) {
         continue;
       }
       inString = !inString;
+    } else if (!inString && character === "'") {
+      const statement = text.slice(start, index);
+      if (statement.trim()) statements.push(statement);
+      statements.push("REM");
+      return statements;
     } else if (!inString && character === "(") {
       depth += 1;
     } else if (!inString && character === ")") {
