@@ -1,7 +1,8 @@
 import {
   advanceExecution,
   createExecutionState,
-  parseInputNumber
+  parseInputNumber,
+  writeInputEcho
 } from "../src/basic.js";
 import {
   continueAfterStop,
@@ -126,14 +127,16 @@ self.addEventListener("message", ({ data }) => {
       self.postMessage({ type: "input-invalid" });
       return;
     }
+    const echoed = writeInputEcho(executionState, data.text);
     const variables = { ...(executionState.variables ?? {}) };
     variables[pendingInput.variable] = value;
-    executionState = { ...executionState, variables };
+    executionState = { ...echoed.state, variables };
     pendingEvents.push({
       type: "input-complete",
       row: pendingInput.row,
       variable: pendingInput.variable,
       value,
+      screen: echoed.screen,
       step: pendingInput.step
     });
     waitingForInput = false;

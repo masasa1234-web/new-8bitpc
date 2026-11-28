@@ -432,6 +432,19 @@ function clearScreen(state) {
   };
 }
 
+function getInputPrompt(instruction) {
+  if (instruction.prompt === null) return "? ";
+  return instruction.promptSeparator === ";" ? `${instruction.prompt}? ` : instruction.prompt;
+}
+
+export function writeInputEcho(state, text) {
+  const nextState = { ...state, ...writeScreenText(state, text, true) };
+  return {
+    state: nextState,
+    screen: getScreenRows(nextState.screenBuffer)
+  };
+}
+
 function parseLocateStatement(argument) {
   const parts = [];
   let start = 0;
@@ -556,11 +569,16 @@ export function parseInputNumber(text) {
 }
 
 function parseInputStatement(text) {
-  const promptMatch = /^INPUT\s+"([^"]*)"\s*[;,]\s*([A-Za-z][A-Za-z0-9]*)\s*$/i.exec(text.trim());
+  const promptMatch = /^INPUT\s+"([^"]*)"\s*([;,])\s*([A-Za-z][A-Za-z0-9]*)\s*$/i.exec(text.trim());
   if (promptMatch) {
     return {
       status: RowStatus.understood,
-      instruction: { type: "input", variable: promptMatch[2].toUpperCase(), prompt: promptMatch[1] }
+      instruction: {
+        type: "input",
+        variable: promptMatch[3].toUpperCase(),
+        prompt: promptMatch[1],
+        promptSeparator: promptMatch[2]
+      }
     };
   }
   const simpleMatch = /^INPUT\s+([A-Za-z][A-Za-z0-9]*)\s*$/i.exec(text.trim());
@@ -1755,11 +1773,18 @@ export function advanceExecution(analysis, state) {
       };
     }
   } else if (row.instruction.type === "input") {
+    const prompt = getInputPrompt(row.instruction);
+    state = {
+      ...state,
+      ...writeScreenText(state, prompt, false)
+    };
     event = {
       type: "input-wait",
       row,
       variable: row.instruction.variable,
       prompt: row.instruction.prompt,
+      promptSeparator: row.instruction.promptSeparator ?? null,
+      screen: getScreenRows(state.screenBuffer),
       step: steps
     };
   } else if (row.instruction.type === "if-sequence") {

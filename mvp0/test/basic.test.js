@@ -7,7 +7,8 @@ import {
   DEFAULT_RANDOM_SEED,
   parseInputNumber,
   RowStatus,
-  TEST_RANDOM_SEED
+  TEST_RANDOM_SEED,
+  writeInputEcho
 } from "../src/basic.js";
 import {
   commitPage,
@@ -832,12 +833,15 @@ test("INPUT waits for a numeric value and resumes after one decision", () => {
   assert.equal(waiting.event.type, "input-wait");
   assert.equal(waiting.event.variable, "A");
   assert.equal(waiting.event.prompt, null);
+  assert.equal(waiting.event.screen[0].slice(0, 2), "? ");
   assert.equal(waiting.state.position, 1);
   assert.equal(waiting.state.steps, 1);
   assert.deepEqual(waiting.state.variables, {});
 
-  const variables = { ...(waiting.state.variables), A: 123 };
-  const resumed = advanceExecution(analysis, { ...waiting.state, variables });
+  const echoed = writeInputEcho(waiting.state, "123");
+  assert.equal(echoed.screen[0].slice(0, 5), "? 123");
+  const variables = { ...(echoed.state.variables), A: 123 };
+  const resumed = advanceExecution(analysis, { ...echoed.state, variables });
   assert.equal(resumed.event.type, "print");
   assert.equal(resumed.event.value, "OK");
   assert.equal(resumed.state.variables.A, 123);
@@ -850,9 +854,11 @@ test("prompted INPUT preserves the prompt and target variable", () => {
   assert.equal(waiting.event.type, "input-wait");
   assert.equal(waiting.event.variable, "A");
   assert.equal(waiting.event.prompt, "予想");
+  assert.equal(waiting.event.promptSeparator, ";");
+  assert.equal(waiting.event.screen[0].slice(0, 4), "予想? ");
 });
 
-test("prompted INPUT accepts comma and semicolon with identical prompt display data", () => {
+test("prompted INPUT adds '? ' only for semicolon separators", () => {
   for (const separator of [",", ";"]) {
     const analysis = analyzeProgram(`10 INPUT "予想" ${separator} A`);
     assert.equal(analysis.rows[0].status, RowStatus.understood);
@@ -861,6 +867,11 @@ test("prompted INPUT accepts comma and semicolon with identical prompt display d
     assert.equal(waiting.event.type, "input-wait");
     assert.equal(waiting.event.variable, "A");
     assert.equal(waiting.event.prompt, "予想");
+    assert.equal(waiting.event.promptSeparator, separator);
+    assert.equal(
+      waiting.event.screen[0].slice(0, separator === ";" ? 4 : 2),
+      separator === ";" ? "予想? " : "予想"
+    );
   }
 });
 
