@@ -437,7 +437,7 @@ function hasUnquotedIfSeparator(text) {
   return false;
 }
 
-function parseIfStatement(text) {
+function parseIfStatement(text, thenTail = []) {
   const thenMatch = /^IF\s+(.+?)\s+THEN\s+([\s\S]+)$/i.exec(text.trim());
   const gotoMatch = thenMatch
     ? null
@@ -483,6 +483,13 @@ function parseIfStatement(text) {
     /^\d+$/.test(thenText) ? thenText : null
   );
   if (targetLineText !== null) {
+    if (thenTail.length > 0) {
+      return {
+        status: RowStatus.uninterpreted,
+        reason: "IFの行番号指定の後ろにある複数文は未対応です。",
+        instruction: null
+      };
+    }
     const targetLine = Number(targetLineText);
     if (!Number.isSafeInteger(targetLine)) {
       return {
@@ -497,6 +504,14 @@ function parseIfStatement(text) {
     };
   }
 
+  if (thenTail.some(hasUnquotedIfSeparator)) {
+    return {
+      status: RowStatus.uninterpreted,
+      reason: "IFのELSE構文は現在未対応です。",
+      instruction: null
+    };
+  }
+
   if (hasUnquotedIfSeparator(thenText)) {
     return {
       status: RowStatus.uninterpreted,
@@ -506,6 +521,29 @@ function parseIfStatement(text) {
   }
 
   const thenStatement = parseStatement(thenText);
+  if (thenTail.length > 0) {
+    const remainingThenTail = thenStatement.instruction?.type === "rem"
+      ? []
+      : thenTail;
+    const thenStatements = [
+      thenStatement,
+      ...remainingThenTail.map(statement => parseStatement(statement))
+    ].map((statement, index) => ({
+      sourceText: index === 0 ? thenText : thenTail[index - 1],
+      status: statement.status,
+      reason: statement.reason ?? null,
+      instruction: statement.instruction ?? null,
+      jumpTargetSourceLine: null
+    }));
+    return {
+      status: RowStatus.understood,
+      instruction: {
+        type: "if-sequence",
+        expression,
+        thenStatements
+      }
+    };
+  }
   if (thenStatement.status === RowStatus.error) return thenStatement;
   if (thenStatement.status === RowStatus.uninterpreted) {
     return {
@@ -705,6 +743,13 @@ function parseStatement(text) {
     if (!argument) {
       return { status: RowStatus.error, reason: "PRINTの内容がありません。" };
     }
+    if (/^USING\b/i.test(argument)) {
+      return {
+        status: RowStatus.uninterpreted,
+        reason: "PRINT USINGは現在未対応です。",
+        instruction: null
+      };
+    }
     const itemParts = splitPrintItems(argument);
     if (itemParts.hasTopLevelComma) {
       return {
@@ -742,10 +787,112 @@ function parseStatement(text) {
     };
   }
 
+  if (command === "GOSUB") {
+    if (!/^\d+$/.test(argument)) {
+      return { status: RowStatus.error, reason: "GOSUBの行番号が不正です。" };
+    }
+    const targetLine = Number(argument);
+    if (!Number.isSafeInteger(targetLine)) {
+      return { status: RowStatus.error, reason: "GOSUBの行番号が安全な整数の範囲外です。" };
+    }
+    return {
+      status: RowStatus.understood,
+      instruction: { type: "gosub", targetLine }
+    };
+  }
+
+  if (command === "RETURN") {
+    if (argument) {
+      return {
+        status: RowStatus.uninterpreted,
+        reason: "RETURNは引数なし形式のみ対応しています。",
+        instruction: null
+      };
+    }
+    return {
+      status: RowStatus.understood,
+      instruction: { type: "return" }
+    };
+  }
+
   return {
     status: RowStatus.uninterpreted,
     reason: `命令「${commandText}」は現在未対応です。`
   };
+}
+
+function splitStatements(text) {
+  const statements = [];
+  let start = 0;
+  let depth = 0;
+  let inString = false;
+  for (let index = 0; index < text.length; index += 1) {
+    const character = text[index];
+    if (character === '"') {
+      if (inString && text[index + 1] === '"') {
+        index += 1;
+        continue;
+      }
+      inString = !inString;
+    } else if (!inString && character === "(") {
+      depth += 1;
+    } else if (!inString && character === ")") {
+      depth -= 1;
+    } else if (!inString && depth === 0 && character === ":") {
+      statements.push(text.slice(start, index));
+      start = index + 1;
+    }
+  }
+  statements.push(text.slice(start));
+  return statements;
+}
+
+function parseLineStatements(text) {
+  const parts = splitStatements(text);
+  const statements = [];
+  for (let index = 0; index < parts.length; index += 1) {
+    const part = parts[index].trim();
+    if (/^IF\b/i.test(part) && /\bTHEN\b/i.test(part)) {
+      const parsed = parseIfStatement(part, parts.slice(index + 1));
+      statements.push({
+        sourceText: part,
+        status: parsed.status,
+        reason: parsed.reason ?? null,
+        instruction: parsed.instruction ?? null,
+        jumpTargetSourceLine: null
+      });
+      if (parts.length > index + 1) break;
+    } else {
+      const parsed = parseStatement(part);
+      statements.push({
+        sourceText: part,
+        status: parsed.status,
+        reason: parsed.reason ?? null,
+        instruction: parsed.instruction ?? null,
+        jumpTargetSourceLine: null
+      });
+      if (parsed.instruction?.type === "rem") break;
+    }
+  }
+  return statements;
+}
+
+function visitStatements(statements, visitor) {
+  for (const statement of statements) {
+    visitor(statement);
+    if (statement.instruction?.type === "if-sequence") {
+      visitStatements(statement.instruction.thenStatements, visitor);
+    }
+  }
+}
+
+function getRowStatus(statements) {
+  const statuses = [];
+  visitStatements(statements, statement => statuses.push(statement.status));
+  if (statuses.includes(RowStatus.error)) return RowStatus.error;
+  if (statuses.includes(RowStatus.referenceWaiting)) return RowStatus.referenceWaiting;
+  if (statuses.includes(RowStatus.uninterpreted)) return RowStatus.uninterpreted;
+  return RowStatus.understood;
 }
 
 function parseRow(sourceText, sourceLine, pageNumber, pageLine) {
@@ -796,17 +943,25 @@ function parseRow(sourceText, sourceLine, pageNumber, pageLine) {
     };
   }
 
-  const parsed = parseStatement(statement);
+  const statements = parseLineStatements(statement);
+  const reasons = [];
+  visitStatements(statements, item => {
+    if (item.reason && !reasons.includes(item.reason)) reasons.push(item.reason);
+  });
+  const status = getRowStatus(statements);
   return {
     sourceLine,
     pageNumber,
     pageLine,
     sourceText,
     lineNumber,
-    status: parsed.status,
-    reasons: parsed.reason ? [parsed.reason] : [],
+    status,
+    reasons,
     duplicate: false,
-    instruction: parsed.instruction ?? null,
+    statements,
+    instruction: statements.length === 1
+      ? statements[0].instruction
+      : { type: "sequence", statements },
     jumpTargetSourceLine: null
   };
 }
@@ -853,25 +1008,40 @@ function analyzePagesInternal(pages, { complete = false } = {}) {
   }
 
   for (const row of rows) {
-    if (row.status !== RowStatus.understood ||
-        !(row.instruction?.type === "goto" ||
-          (row.instruction?.type === "if" && row.instruction.targetLine !== undefined))) continue;
-    const targetLine = row.instruction.targetLine;
-    const targets = rowsByNumber.get(targetLine) ?? [];
-    if (targets.length > 1) {
-      row.status = RowStatus.error;
-      row.reasons.push(`ジャンプ先の行番号${targetLine}が重複しているため、参照先を特定できません。`);
-    } else if (targets.length === 0) {
-      if (complete) {
-        row.status = RowStatus.error;
-        row.reasons.push(`ジャンプ先の行番号${targetLine}がありません。`);
+    if (!row.statements || row.duplicate) continue;
+    visitStatements(row.statements, statement => {
+      const instruction = statement.instruction;
+      if (statement.status !== RowStatus.understood ||
+          !(instruction?.type === "goto" ||
+            instruction?.type === "gosub" ||
+            (instruction?.type === "if" && instruction.targetLine !== undefined))) return;
+      const targetLine = instruction.targetLine;
+      const targets = rowsByNumber.get(targetLine) ?? [];
+      if (targets.length > 1) {
+        statement.status = RowStatus.error;
+        statement.reason = `ジャンプ先の行番号${targetLine}が重複しているため、参照先を特定できません。`;
+      } else if (targets.length === 0) {
+        if (complete) {
+          statement.status = RowStatus.error;
+          statement.reason = `ジャンプ先の行番号${targetLine}がありません。`;
+        } else {
+          statement.status = RowStatus.referenceWaiting;
+          statement.reason = `ジャンプ先の行番号${targetLine}を待っています。`;
+        }
       } else {
-        row.status = RowStatus.referenceWaiting;
-        row.reasons.push(`ジャンプ先の行番号${targetLine}を待っています。`);
+        statement.jumpTargetSourceLine = targets[0].sourceLine;
+        if (row.statements.length === 1) {
+          row.jumpTargetSourceLine = targets[0].sourceLine;
+        }
       }
-    } else {
-      row.jumpTargetSourceLine = targets[0].sourceLine;
-    }
+    });
+    row.status = getRowStatus(row.statements);
+    row.reasons = [];
+    visitStatements(row.statements, statement => {
+      if (statement.reason && !row.reasons.includes(statement.reason)) {
+        row.reasons.push(statement.reason);
+      }
+    });
   }
 
   const timeline = rows
@@ -933,6 +1103,9 @@ export function createExecutionState(options = {}) {
   );
   return {
     position: 0,
+    statementIndex: 0,
+    pendingStatements: [],
+    callStack: [],
     steps: 0,
     done: false,
     variables: {},
@@ -942,13 +1115,73 @@ export function createExecutionState(options = {}) {
 }
 
 export function advanceExecution(analysis, state) {
-  if (state.done || state.position >= analysis.timeline.length) {
+  if (state.done ||
+      (state.position >= analysis.timeline.length && !(state.pendingStatements?.length))) {
     return { state: { ...state, done: true }, event: null };
   }
 
-  const row = analysis.timeline[state.position];
+  let position = state.position;
+  let statementIndex = state.statementIndex ?? 0;
+  let pendingStatements = [...(state.pendingStatements ?? [])];
+  let callStack = [...(state.callStack ?? [])];
+  let sourceRow = null;
+  let statement = null;
+  while (pendingStatements.length || position < analysis.timeline.length) {
+    if (pendingStatements.length) {
+      statement = pendingStatements.shift();
+      sourceRow = analysis.timeline.find(
+        candidate => candidate.sourceLine === statement.sourceLine
+      );
+      if (sourceRow) break;
+      continue;
+    }
+
+    sourceRow = analysis.timeline[position];
+    if (sourceRow.duplicate) {
+      position += 1;
+      statementIndex = 0;
+      statement = {
+        status: RowStatus.error,
+        reason: sourceRow.reasons.join(" "),
+        instruction: null
+      };
+      break;
+    }
+
+    const rowStatements = sourceRow.statements ?? [{
+      status: sourceRow.status,
+      reason: sourceRow.reasons.join(" "),
+      instruction: sourceRow.instruction,
+      jumpTargetSourceLine: sourceRow.jumpTargetSourceLine
+    }];
+    if (statementIndex >= rowStatements.length) {
+      position += 1;
+      statementIndex = 0;
+      continue;
+    }
+    statement = rowStatements[statementIndex];
+    statementIndex += 1;
+    if (statementIndex >= rowStatements.length) {
+      position += 1;
+      statementIndex = 0;
+    }
+    break;
+  }
+  if (!sourceRow || !statement) {
+    return {
+      state: { ...state, position, statementIndex, pendingStatements, callStack, done: true },
+      event: null
+    };
+  }
+
+  const row = {
+    ...sourceRow,
+    status: sourceRow.duplicate ? RowStatus.error : statement.status,
+    reasons: statement.reason ? [statement.reason] : [],
+    instruction: statement.instruction,
+    jumpTargetSourceLine: statement.jumpTargetSourceLine ?? null
+  };
   const steps = state.steps + 1;
-  let position = state.position + 1;
   let event;
   let done = false;
 
@@ -1066,6 +1299,36 @@ export function advanceExecution(analysis, state) {
       prompt: row.instruction.prompt,
       step: steps
     };
+  } else if (row.instruction.type === "if-sequence") {
+    const variables = { ...(state.variables ?? {}) };
+    const evaluated = evaluateExpression(
+      row.instruction.expression,
+      variables,
+      0,
+      state.randomState
+    );
+    if (!evaluated.ok) {
+      done = true;
+      event = {
+        type: "runtime-error",
+        row,
+        reason: evaluated.error,
+        step: steps
+      };
+    } else {
+      state = { ...state, randomState: evaluated.randomState };
+      const result = evaluated.value !== 0;
+      event = { type: "if", row, result, step: steps };
+      if (result) {
+        pendingStatements = [
+          ...row.instruction.thenStatements.map(item => ({
+            ...item,
+            sourceLine: sourceRow.sourceLine
+          })),
+          ...pendingStatements
+        ];
+      }
+    }
   } else if (row.instruction.type === "if") {
     const variables = { ...(state.variables ?? {}) };
     const evaluated = evaluateExpression(
@@ -1167,7 +1430,11 @@ export function advanceExecution(analysis, state) {
         const targetPosition = analysis.timeline.findIndex(
           target => target.sourceLine === row.jumpTargetSourceLine
         );
-        if (targetPosition !== -1) position = targetPosition;
+        if (targetPosition !== -1) {
+          position = targetPosition;
+          statementIndex = 0;
+          pendingStatements = [];
+        }
       } else if (result) {
         throw new Error("IFのTHEN命令が未対応です。");
       }
@@ -1182,7 +1449,51 @@ export function advanceExecution(analysis, state) {
     const targetPosition = analysis.timeline.findIndex(
       target => target.sourceLine === row.jumpTargetSourceLine
     );
-    if (targetPosition !== -1) position = targetPosition;
+    if (targetPosition !== -1) {
+      position = targetPosition;
+      statementIndex = 0;
+      pendingStatements = [];
+    }
+  } else if (row.instruction.type === "gosub") {
+    const targetPosition = analysis.timeline.findIndex(
+      target => target.sourceLine === row.jumpTargetSourceLine
+    );
+    if (targetPosition === -1) {
+      done = true;
+      event = {
+        type: "runtime-error",
+        row,
+        reason: `GOSUB先の行番号${row.instruction.targetLine}がありません。`,
+        step: steps
+      };
+    } else {
+      callStack.push({ position, statementIndex, pendingStatements });
+      event = {
+        type: "gosub",
+        row,
+        targetLine: row.instruction.targetLine,
+        step: steps
+      };
+      position = targetPosition;
+      statementIndex = 0;
+      pendingStatements = [];
+    }
+  } else if (row.instruction.type === "return") {
+    const returnPoint = callStack.pop();
+    if (!returnPoint) {
+      done = true;
+      event = {
+        type: "runtime-error",
+        row,
+        reason: "RETURNに対応するGOSUBがありません。",
+        step: steps
+      };
+    } else {
+      position = returnPoint.position;
+      statementIndex = returnPoint.statementIndex;
+      pendingStatements = returnPoint.pendingStatements;
+      event = { type: "return", row, step: steps };
+    }
   } else {
     throw new Error(`未対応の実行命令です: ${row.instruction.type}`);
   }
@@ -1191,6 +1502,9 @@ export function advanceExecution(analysis, state) {
     state: {
       ...state,
       position,
+      statementIndex,
+      pendingStatements,
+      callStack,
       steps,
       done,
       variables: state.variables ?? {}

@@ -53,6 +53,139 @@ test("the two-line sample is understood and executes in BASIC line order", () =>
   assert.equal(second.state.position, 0);
 });
 
+test("colon-separated statements execute in order without splitting string literals", () => {
+  const analysis = analyzeProgram('10 PRINT "A:B":A=2:PRINT A');
+  assert.equal(analysis.rows[0].status, RowStatus.understood);
+  assert.equal(analysis.rows[0].statements.length, 3);
+
+  let state = createExecutionState();
+  const events = [];
+  while (!state.done) {
+    const result = advanceExecution(analysis, state);
+    state = result.state;
+    if (result.event) events.push(result.event);
+  }
+  assert.deepEqual(events.map(event => event.type), ["print", "assign", "print"]);
+  assert.equal(events[0].value, "A:B");
+  assert.equal(events[2].value, " 2 ");
+});
+
+test("REM consumes the remaining colon-separated text on its line", () => {
+  const analysis = analyzeProgram(
+    '10 A=1:REM COMMENT:PRINT "NOT RUN"\n' +
+    "20 END"
+  );
+  let state = createExecutionState();
+  const events = [];
+  while (!state.done) {
+    const result = advanceExecution(analysis, state);
+    state = result.state;
+    if (result.event) events.push(result.event);
+  }
+  assert.deepEqual(events.map(event => event.type), ["assign", "rem", "end"]);
+});
+
+test("GOSUB and RETURN preserve multi-statement return points and nested calls", () => {
+  const analysis = analyzeProgram(
+    '10 A=0:GOSUB 100:PRINT "AFTER"\n' +
+    "20 END\n" +
+    "100 A=A+1:GOSUB 200:RETURN\n" +
+    "200 A=A+1:RETURN"
+  );
+  assert.ok(analysis.rows.every(row => row.status === RowStatus.understood));
+
+  let state = createExecutionState();
+  const events = [];
+  while (!state.done) {
+    const result = advanceExecution(analysis, state);
+    state = result.state;
+    if (result.event) events.push(result.event);
+  }
+  assert.deepEqual(events.map(event => event.type), [
+    "assign", "gosub", "assign", "gosub", "assign",
+    "return", "return", "print", "end"
+  ]);
+  assert.equal(events.at(-2).value, "AFTER");
+  assert.equal(state.variables.A, 2);
+});
+
+test("GOSUB references wait for their target and RETURN requires a call", () => {
+  const waiting = analyzeProgram("10 GOSUB 100");
+  assert.equal(waiting.rows[0].status, RowStatus.referenceWaiting);
+  assert.equal(
+    analyzeProgram("10 GOSUB 100", { complete: true }).rows[0].status,
+    RowStatus.error
+  );
+  assert.equal(advanceExecution(waiting, createExecutionState()).event.type, "skipped");
+
+  const unmatchedReturn = advanceExecution(
+    analyzeProgram("10 RETURN"),
+    createExecutionState()
+  );
+  assert.equal(unmatchedReturn.event.type, "runtime-error");
+  assert.match(unmatchedReturn.event.reason, /GOSUBがありません/);
+});
+
+test("unsupported statements in a GOSUB line are skipped through its RETURN", () => {
+  const analysis = analyzeProgram(
+    '10 GOSUB 100\n' +
+    '20 PRINT "DONE":END\n' +
+    '100 LOCATE 1,1:PRINT USING "###";1:RETURN'
+  );
+  assert.equal(analysis.rows[2].status, RowStatus.uninterpreted);
+  assert.equal(analysis.rows[2].statements.length, 3);
+
+  let state = createExecutionState();
+  const events = [];
+  while (!state.done) {
+    const result = advanceExecution(analysis, state);
+    state = result.state;
+    if (result.event) events.push(result.event);
+  }
+  assert.deepEqual(events.map(event => event.type), [
+    "gosub", "skipped", "skipped", "return", "print", "end"
+  ]);
+  assert.match(events[1].label, /LOCATE/);
+  assert.match(events[2].label, /PRINT USING/);
+  assert.equal(events[4].value, "DONE");
+
+  const conditional = analyzeProgram(
+    "10 GOSUB 100\n" +
+    "20 END\n" +
+    '100 IF 1 THEN LOCATE 1,1:PRINT USING "###";1:RETURN'
+  );
+  state = createExecutionState();
+  const conditionalEvents = [];
+  while (!state.done) {
+    const result = advanceExecution(conditional, state);
+    state = result.state;
+    if (result.event) conditionalEvents.push(result.event);
+  }
+  assert.deepEqual(conditionalEvents.map(event => event.type), [
+    "gosub", "if", "skipped", "skipped", "return", "end"
+  ]);
+});
+
+test("IF THEN colon-separated tails run only when the condition is true", () => {
+  const analysis = analyzeProgram(
+    '10 IF 1 THEN LOCATE 1,1:PRINT "IN":GOSUB 100\n' +
+    "20 IF 0 THEN PRINT \"OUT\":END\n" +
+    "30 END\n" +
+    "100 RETURN"
+  );
+  let state = createExecutionState();
+  const events = [];
+  while (!state.done) {
+    const result = advanceExecution(analysis, state);
+    state = result.state;
+    if (result.event) events.push(result.event);
+  }
+  assert.deepEqual(events.map(event => event.type), [
+    "if", "skipped", "print", "gosub", "return", "if", "end"
+  ]);
+  assert.equal(events[2].value, "IN");
+});
+
 test("input order is preserved while execution order is numeric", () => {
   const raw = '20 GOTO 10\n10 PRINT "HELLO"';
   const analysis = analyzeProgram(raw);
@@ -722,7 +855,7 @@ test("false IF THEN CLS emits no clear event and continues to the next row", () 
   assert.equal(state.steps, 2);
 });
 
-test("out-of-scope IF THEN tails remain uninterpreted as whole rows", () => {
+test("IF THEN colon-separated tails are conditional and ELSE remains unsupported", () => {
   const raw =
     "10 IF A=1 THEN GOTO 100\n" +
     "20 IF A=1 THEN REM TEST\n" +
@@ -742,19 +875,22 @@ test("out-of-scope IF THEN tails remain uninterpreted as whole rows", () => {
   assert.deepEqual(
     analysis.rows.map(row => row.status),
     [
-      ...Array(7).fill(RowStatus.uninterpreted),
+      ...Array(4).fill(RowStatus.uninterpreted),
+      RowStatus.understood,
+      ...Array(2).fill(RowStatus.uninterpreted),
       RowStatus.understood,
       RowStatus.understood,
       RowStatus.uninterpreted,
-      RowStatus.uninterpreted,
+      RowStatus.understood,
       RowStatus.uninterpreted,
       RowStatus.uninterpreted,
       RowStatus.error
     ]
   );
-  assert.deepEqual(analysis.executable.map(row => row.lineNumber), [80, 90]);
-  assert.ok(analysis.rows.slice(0, 7).every(row => row.instruction === null));
-  assert.ok(analysis.rows.slice(9).every(row => row.instruction === null));
+  assert.deepEqual(analysis.executable.map(row => row.lineNumber), [50, 80, 90, 110]);
+  assert.ok(analysis.rows.slice(0, 4).every(row => row.instruction === null));
+  assert.ok(analysis.rows.slice(5, 7).every(row => row.instruction === null));
+  assert.equal(analysis.rows[10].instruction.type, "if-sequence");
   assert.ok(analysis.rows.filter(row => row.instruction === null)
     .every(row => row.reasons.join(" ").length > 0));
 });
@@ -786,14 +922,15 @@ test("unsupported IF THEN forms are uninterpreted and malformed END/conditions a
     "50 IF A$=1 THEN END"
   );
   assert.deepEqual(analysis.rows.map(row => row.status), [
-    RowStatus.uninterpreted,
+    RowStatus.understood,
     RowStatus.uninterpreted,
     RowStatus.error,
     RowStatus.error,
     RowStatus.uninterpreted
   ]);
-  assert.deepEqual(analysis.executable, []);
-  assert.ok(analysis.rows.every(row => row.instruction === null));
+  assert.deepEqual(analysis.executable.map(row => row.lineNumber), [10]);
+  assert.equal(analysis.rows[0].instruction.type, "if-sequence");
+  assert.ok(analysis.rows.slice(1).every(row => row.instruction === null));
   assert.match(analysis.rows[2].reasons.join(" "), /ENDに余分な内容/);
   assert.match(analysis.rows[3].reasons.join(" "), /IF式の書式/);
 });

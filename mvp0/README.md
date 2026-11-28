@@ -3,9 +3,13 @@
 This isolated prototype keeps each entered page's source text unchanged and
 derives line analysis and executable statements from committed pages. It
 supports `PRINT` of string literals, numbers, and numeric expressions;
-argument-less `CLS` to clear only the program output area; numeric-line `GOTO`;
-`REM` as a no-op; and `END` to stop execution. PRINT items can be joined with
-`;`, and a trailing `;` suppresses the line break. String literals are output
+argument-less `CLS` to clear only the program output area; numeric-line `GOTO`,
+`GOSUB`, and argument-less `RETURN`; `REM` as a no-op; and `END` to stop
+execution. Colon-separated statements execute in order, while colons inside
+string literals are preserved. An unsupported or malformed statement in a
+sequence is skipped without preventing later statements from running. PRINT
+items can be joined with `;`, and a trailing `;` suppresses the line break.
+String literals are output
 verbatim. Nonnegative numbers have one leading and one trailing space; negative
 numbers have their minus sign and one trailing space. Numeric conversion
 currently uses JavaScript's standard number-to-string format; fine details such
@@ -42,13 +46,15 @@ uninterpreted and are not partially executed. The supported IF forms are
 `IF expression THEN END`. A true inline PRINT, assignment, or CLS executes as
 part of the IF statement's single step; CLS clears only the program output
 area. A true inline END ends execution in that same single step. A false
-condition skips the THEN statement and advances to the next row. `THEN CLS 0`,
-`THEN END EXTRA`, `THEN GOTO`, `THEN REM`, colon-separated statements, `ELSE`,
-and other THEN forms are not executable; unsupported forms remain
-uninterpreted, while malformed conditions and extra END text keep the existing
-error classification from `parseStatement`.
-`FOR...NEXT`, `GOSUB...RETURN`, and comma-separated `PRINT` remain outside this
-MVP subset.
+condition skips the THEN statement and advances to the next row. Colon-separated
+statements after an inline `THEN` are conditional as a group; unsupported or
+malformed statements in that group are skipped individually. `THEN CLS 0`,
+`THEN END EXTRA`, single `THEN GOTO`, single `THEN REM`, `ELSE`, and other
+unsupported THEN forms remain uninterpreted, while malformed conditions and extra END text keep
+the existing error classification from `parseStatement`. GOSUB saves the
+position immediately after the call, including the next statement on the same
+line; RETURN restores it, and RETURN without a matching GOSUB is a runtime
+error. `FOR...NEXT` and comma-separated `PRINT` remain outside this MVP subset.
 
 MVP 1-D supports one numeric variable input in `INPUT A` or
 `INPUT "prompt";A` form. It pauses the worker for a dedicated input dialog,
@@ -181,20 +187,22 @@ node --test
 9. Run `LET A=-5`, `B=(A*-2)+(10-3)`, and `C=B>=10` and confirm the variable
    values are `-5`, `17`, and `-1`. Confirm `LET D=B/0` and `LET E=UNKNOWN+1`
    are reported as runtime errors and do not change the variable table.
-10. Verify IF jumps to a line number, then test `IF A=1 THEN PRINT "OK"`,
-    `IF A=1 THEN A=A+1`, `IF A=1 THEN CLS`, and `IF A=1 THEN END`: a true
-    condition runs the inline PRINT, assignment, or CLS within the IF's single
-    step, or ends execution for END; a false
-    condition skips it and advances to the next row. Confirm `THEN CLS 0`,
-    `THEN END EXTRA`, `THEN GOTO`, `THEN REM`, colon-separated statements, `ELSE`, and
-    unknown THEN forms leave the whole IF row uninterpreted and non-executable.
-    Malformed supported statements retain the parser's existing
-    error/uninterpreted classification. Unresolved line targets wait before
-    completion and become errors after completion.
-11. Run string-variable, multiple-input, multiple-prompt, file-input, and
+10. Verify IF jumps to a line number, then test the supported inline PRINT,
+    assignment, CLS, and END forms. A true inline statement runs in the IF's
+    step; a false condition skips it and advances to the next row. Test
+    `PRINT "A:B":PRINT "C"` and `IF A=1 THEN LOCATE 1,1:PRINT "OK"` to confirm
+    quoted colons are preserved, statements run in order, and unsupported
+    statements are skipped individually. Confirm `ELSE`, single `THEN GOTO`,
+    `THEN REM`, malformed supported statements, and unresolved jump targets
+    retain their documented classifications.
+11. Run `10 GOSUB 100:PRINT "AFTER"`, a nested GOSUB, and RETURN statements to
+    confirm nested calls and same-line return positions. Confirm a missing
+    target waits before completion and becomes an error after completion, and
+    RETURN without a matching GOSUB reports a runtime error.
+12. Run string-variable, multiple-input, multiple-prompt, file-input, and
     `LINE INPUT` samples. Confirm that all unsupported forms remain uninterpreted,
     are logged with reasons, and do not execute or infer values.
-12. Run `PRINT "BEFORE"`, `CLS`, `PRINT "AFTER"`, and `END`. Confirm the monitor
+13. Run `PRINT "BEFORE"`, `CLS`, `PRINT "AFTER"`, and `END`. Confirm the monitor
     shows only `AFTER`, while the execution log retains all commands and step
     numbers. Confirm `CLS 0` remains uninterpreted and is not executed.
 
