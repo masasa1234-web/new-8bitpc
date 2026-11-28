@@ -244,14 +244,32 @@ test("number-guessing program uses LOCATE and completes without a stop prompt", 
     event.row.lineNumber === 120 &&
     event.value === "モット スクナクシロ "
   ));
-  const usingSkipIndexes = events
-    .map((event, index) => event.type === "skipped" && /PRINT USING/.test(event.row.sourceText)
+  const usingPrintIndexes = events
+    .map((event, index) => event.type === "print" && /PRINT USING/.test(event.row.sourceText)
       ? index
       : -1)
     .filter(index => index >= 0);
-  assert.equal(usingSkipIndexes.length, 6);
-  for (const index of usingSkipIndexes) {
+  assert.equal(usingPrintIndexes.length, 6);
+  for (const index of usingPrintIndexes) {
     assert.equal(events[index + 1].type, "return");
+  }
+  const lowerHint = events.find(event =>
+    event.type === "print" &&
+    event.row.lineNumber === 190 &&
+    event.value === " 3 カラ 100 マデ"
+  );
+  const higherHint = events.find(event =>
+    event.type === "print" &&
+    event.row.lineNumber === 200 &&
+    event.value === " 1 カラ  50 マデ"
+  );
+  assert.ok(lowerHint);
+  assert.ok(higherHint);
+  for (const hint of [lowerHint, higherHint]) {
+    assert.equal(
+      hint.screen[5].slice(20, 20 + hint.value.length),
+      hint.value
+    );
   }
   assert.ok(events.some(event =>
     event.type === "skipped" && event.row.sourceText === "10 CLS 3"

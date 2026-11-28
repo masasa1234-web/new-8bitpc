@@ -246,13 +246,13 @@ test("GOSUB references wait for their target and RETURN requires a call", () => 
   assert.match(unmatchedReturn.event.reason, /GOSUBがありません/);
 });
 
-test("unsupported statements in a GOSUB line are skipped through its RETURN", () => {
+test("PRINT USING executes in a GOSUB line before RETURN", () => {
   const analysis = analyzeProgram(
     '10 GOSUB 100\n' +
     '20 PRINT "DONE":END\n' +
     '100 LOCATE 1,1:PRINT USING "###";1:RETURN'
   );
-  assert.equal(analysis.rows[2].status, RowStatus.uninterpreted);
+  assert.equal(analysis.rows[2].status, RowStatus.understood);
   assert.equal(analysis.rows[2].statements.length, 3);
 
   let state = createExecutionState();
@@ -263,11 +263,11 @@ test("unsupported statements in a GOSUB line are skipped through its RETURN", ()
     if (result.event) events.push(result.event);
   }
   assert.deepEqual(events.map(event => event.type), [
-    "gosub", "locate", "skipped", "return", "print", "end"
+    "gosub", "locate", "print", "return", "print", "end"
   ]);
   assert.equal(events[1].x, 1);
   assert.equal(events[1].y, 1);
-  assert.match(events[2].label, /PRINT USING/);
+  assert.equal(events[2].value, "  1");
   assert.equal(events[4].value, "DONE");
 
   const conditional = analyzeProgram(
@@ -283,8 +283,9 @@ test("unsupported statements in a GOSUB line are skipped through its RETURN", ()
     if (result.event) conditionalEvents.push(result.event);
   }
   assert.deepEqual(conditionalEvents.map(event => event.type), [
-    "gosub", "if", "locate", "skipped", "return", "end"
+    "gosub", "if", "locate", "print", "return", "end"
   ]);
+  assert.equal(conditionalEvents[3].value, "  1");
 });
 
 test("IF THEN colon-separated tails run only when the condition is true", () => {
@@ -444,6 +445,132 @@ test("PRINT trailing semicolon suppresses line breaks across consecutive events"
   }
   assert.equal(output.join(""), " 5  apples 2 \n!\n");
   assert.deepEqual(output, [" 5 ", " apples", " 2 \n", "!\n"]);
+});
+
+test("PRINT USING right-aligns numeric values and overwrites screen cells", () => {
+  const analysis = analyzeProgram(
+    '10 PRINT "ABCDEFGHI"\n' +
+    "20 LOCATE 0,0\n" +
+    '30 PRINT USING "###";1;12;123;\n' +
+    "40 END"
+  );
+  assert.ok(analysis.rows.every(row => row.status === RowStatus.understood));
+  let state = createExecutionState();
+  let formatted;
+  while (!state.done) {
+    const result = advanceExecution(analysis, state);
+    state = result.state;
+    if (result.event?.type === "print" && result.event.row.lineNumber === 30) {
+      formatted = result.event;
+    }
+  }
+  assert.equal(formatted.value, "  1 12123");
+  assert.equal(formatted.newline, false);
+  assert.equal(state.screenBuffer[0].slice(0, 9).join(""), "  1 12123");
+  assert.deepEqual([state.cursorX, state.cursorY], [9, 0]);
+});
+
+test("PRINT USING supports string fields, literal text, and comma-separated values", () => {
+  const analysis = analyzeProgram([
+    String.raw`10 PRINT USING "ALL=& FIRST=! FIXED=\   \";"NEC Computer";"AB";"Cat";`,
+    '20 PRINT USING "##";1,2,',
+    "30 END"
+  ].join("\n"));
+  assert.ok(analysis.rows.every(row => row.status === RowStatus.understood));
+  let state = createExecutionState();
+  const printed = [];
+  while (!state.done) {
+    const result = advanceExecution(analysis, state);
+    state = result.state;
+    if (result.event?.type === "print") printed.push(result.event);
+  }
+  assert.deepEqual(printed.map(event => [event.value, event.newline]), [
+    ["ALL=NEC Computer FIRST=A FIXED=Cat  ", false],
+    [" 1 2", false]
+  ]);
+  const firstLength = printed[0].value.length;
+  assert.equal(state.screenBuffer[0].slice(0, firstLength).join(""), printed[0].value);
+  assert.equal(
+    state.screenBuffer[0].slice(firstLength, firstLength + 4).join(""),
+    " 1 2"
+  );
+});
+
+test("PRINT USING handles decimals, signs, overflow, and rejects unsupported formats atomically", () => {
+  const analysis = analyzeProgram([
+    '10 PRINT USING "###.##";1.2;12.345',
+    '20 PRINT USING "+###";7;-7',
+    '30 PRINT USING "###-";7;-7',
+    '40 PRINT USING "##";1234',
+    '45 PRINT USING "###.##";999.999',
+    '50 PRINT USING "^^^^";1',
+    '60 PRINT "AFTER"'
+  ].join("\n"));
+  assert.deepEqual(analysis.rows.map(row => row.status), [
+    RowStatus.understood,
+    RowStatus.understood,
+    RowStatus.understood,
+    RowStatus.understood,
+    RowStatus.understood,
+    RowStatus.uninterpreted,
+    RowStatus.understood
+  ]);
+  let state = createExecutionState();
+  const output = [];
+  const events = [];
+  while (!state.done) {
+    const result = advanceExecution(analysis, state);
+    state = result.state;
+    events.push(result.event);
+    if (result.event?.type === "print") output.push(result.event.value);
+  }
+  assert.deepEqual(output, [
+    "  1.20 12.35",
+    "+  7-  7",
+    "  7   7-",
+    "%1234",
+    "%1000.00",
+    "AFTER"
+  ]);
+  assert.equal(events.filter(event => event?.type === "skipped").length, 1);
+  assert.equal(state.screenBuffer[5].slice(0, 5).join(""), "AFTER");
+});
+
+test("unsupported PRINT USING controls skip the complete statement", () => {
+  const unsupportedFormats = [
+    "**###",
+    "$$###",
+    "^^^^",
+    "###,###",
+    "@",
+    "\\abc\\"
+  ];
+  for (const format of unsupportedFormats) {
+    const analysis = analyzeProgram(`10 PRINT USING "${format}";1`);
+    assert.equal(
+      analysis.rows[0].status,
+      RowStatus.uninterpreted,
+      `format is not partially accepted: ${format}`
+    );
+    assert.equal(analysis.rows[0].instruction, null);
+  }
+});
+
+test("IF THEN PRINT USING formats output within the conditional step", () => {
+  const analysis = analyzeProgram(
+    '10 A=7\n20 IF A=7 THEN PRINT USING "##";A\n30 END'
+  );
+  assert.ok(analysis.rows.every(row => row.status === RowStatus.understood));
+  let state = createExecutionState();
+  const events = [];
+  while (!state.done) {
+    const result = advanceExecution(analysis, state);
+    state = result.state;
+    events.push(result.event);
+  }
+  assert.deepEqual(events.map(event => event.type), ["assign", "print", "end"]);
+  assert.equal(events[1].value, " 7");
+  assert.equal(events[1].conditional, true);
 });
 
 test("PRINT comma-separated output remains uninterpreted and print expressions can fail at runtime", () => {

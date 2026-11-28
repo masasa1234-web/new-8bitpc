@@ -40,6 +40,7 @@ test("the approved brand and concept copy appears in its own section", () => {
   assert.ok(footer, "supported-scope summary exists");
   for (const phrase of [
     "文字列PRINT",
+    "PRINT USING（基本書式）",
     "数値代入・式（INT／ABS／RND／RANDOMIZE）",
     "数値INPUT",
     "LOCATE（80桁×25行）",
@@ -84,8 +85,10 @@ test("IF THEN END scope and conditional END log are documented", () => {
     /<footer>[^<]*IFのTHEN後は、行番号・単一PRINT・単一代入・単一LOCATE・単一CLS・単一END[^<]*<\/footer>/
   );
   assert.match(japaneseReadme, /`IF 式 THEN END`/);
+  assert.match(japaneseReadme, /`PRINT USING "書式";式/);
   assert.match(japaneseReadme, /`THEN END`に余分な内容がある場合.*誤り/);
   assert.match(englishReadme, /`IF expression THEN END`/);
+  assert.match(englishReadme, /`PRINT USING "format";`/);
   assert.match(englishReadme, /`THEN END EXTRA`/);
   assert.match(appJs, /event\.conditional \? "IF評価 → 真 → "/);
 });

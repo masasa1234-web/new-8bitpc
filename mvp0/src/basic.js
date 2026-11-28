@@ -714,7 +714,7 @@ function parseIfStatement(text, thenTail = []) {
       reason: `IFのTHEN後の文は未対応です。${thenStatement.reason ?? ""}`.trim()
     };
   }
-  if (!["print", "assign", "cls", "locate", "end"].includes(thenStatement.instruction?.type)) {
+  if (!["print", "print-using", "assign", "cls", "locate", "end"].includes(thenStatement.instruction?.type)) {
     return {
       status: RowStatus.uninterpreted,
       reason: "IFのTHEN後は単一のPRINT・代入・CLS・ENDのみ対応しています。",
@@ -795,6 +795,261 @@ function parsePrintItem(text) {
     status: RowStatus.understood,
     item: { type: "expression", expression: parsed.expression }
   };
+}
+
+function parsePrintUsingFormat(format) {
+  const characters = Array.from(format);
+  const tokens = [];
+  let literal = "";
+  let fieldCount = 0;
+  const flushLiteral = () => {
+    if (!literal) return;
+    tokens.push({ type: "literal", value: literal });
+    literal = "";
+  };
+  const unsupported = reason => ({
+    status: RowStatus.uninterpreted,
+    reason: `PRINT USINGの書式は未対応です。${reason}`,
+    instruction: null
+  });
+
+  for (let index = 0; index < characters.length;) {
+    const character = characters[index];
+    if ((character === "*" && characters[index + 1] === "*") ||
+        (character === "$" && characters[index + 1] === "$")) {
+      return unsupported(`「${character}${character}」の書式は未対応です。`);
+    }
+    if (character === "^" || character === "@") {
+      return unsupported(`「${character}」の書式は未対応です。`);
+    }
+    if (character === "," &&
+        characters[index - 1] === "#" &&
+        characters[index + 1] === "#") {
+      return unsupported("数値のカンマ桁区切りは未対応です。");
+    }
+    if (character === "\\") {
+      const closingIndex = characters.indexOf("\\", index + 1);
+      if (closingIndex === -1 ||
+          characters.slice(index + 1, closingIndex).some(item => item !== " ")) {
+        return unsupported("文字列幅指定は空白だけを挟む「\\...\\」形式にしてください。");
+      }
+      flushLiteral();
+      const width = closingIndex - index + 1;
+      tokens.push({ type: "string-width", width });
+      fieldCount += 1;
+      index = closingIndex + 1;
+      continue;
+    }
+    if (character === "!" || character === "&") {
+      flushLiteral();
+      tokens.push({ type: character === "!" ? "string-first" : "string-all" });
+      fieldCount += 1;
+      index += 1;
+      continue;
+    }
+
+    const leadingSign = index === 0 && character === "+" &&
+      characters[index + 1] === "#";
+    const numberStart = leadingSign ? index + 1 : index;
+    if (characters[numberStart] === "#") {
+      flushLiteral();
+      let end = numberStart;
+      while (characters[end] === "#") end += 1;
+      const integerWidth = end - numberStart;
+      let hasDecimalPoint = false;
+      let decimalWidth = 0;
+      if (characters[end] === ".") {
+        hasDecimalPoint = true;
+        end += 1;
+        while (characters[end] === "#") {
+          decimalWidth += 1;
+          end += 1;
+        }
+      }
+      let trailingSign = null;
+      if (end === characters.length - 1 &&
+          (characters[end] === "+" || characters[end] === "-")) {
+        trailingSign = characters[end];
+        end += 1;
+      }
+      tokens.push({
+        type: "number",
+        integerWidth,
+        hasDecimalPoint,
+        decimalWidth,
+        leadingSign,
+        trailingSign
+      });
+      fieldCount += 1;
+      index = end;
+      continue;
+    }
+
+    literal += character;
+    index += 1;
+  }
+  flushLiteral();
+  if (fieldCount === 0) return unsupported("書式制御文字がありません。");
+  return { status: RowStatus.understood, tokens, fieldCount };
+}
+
+function splitPrintUsingItems(text) {
+  const parts = [];
+  let start = 0;
+  let depth = 0;
+  let inString = false;
+  for (let index = 0; index < text.length; index += 1) {
+    const character = text[index];
+    if (character === '"') {
+      if (inString && text[index + 1] === '"') {
+        index += 1;
+        continue;
+      }
+      inString = !inString;
+    } else if (!inString && character === "(") {
+      depth += 1;
+    } else if (!inString && character === ")") {
+      depth -= 1;
+    } else if (!inString && depth === 0 && (character === ";" || character === ",")) {
+      parts.push(text.slice(start, index));
+      start = index + 1;
+    }
+  }
+  parts.push(text.slice(start));
+  const suppressNewline = parts.length > 1 && parts.at(-1).trim() === "";
+  const expressions = suppressNewline ? parts.slice(0, -1) : parts;
+  if (expressions.length === 0 || expressions.some(part => !part.trim())) {
+    return {
+      status: RowStatus.error,
+      reason: "PRINT USINGに空の式項目があります。",
+      instruction: null
+    };
+  }
+  const items = [];
+  for (const part of expressions) {
+    const parsed = parsePrintItem(part);
+    if (parsed.status !== RowStatus.understood) return parsed;
+    items.push(parsed.item);
+  }
+  return { status: RowStatus.understood, items, suppressNewline };
+}
+
+function parsePrintUsingStatement(argument) {
+  const match = /^USING\s+("(?:[^"]|"")*")\s*([;,])([\s\S]*)$/i.exec(argument);
+  if (!match) {
+    return {
+      status: RowStatus.error,
+      reason: "PRINT USINGの書式文字列または区切り記号が不正です。",
+      instruction: null
+    };
+  }
+  const format = match[1].slice(1, -1).replaceAll('""', '"');
+  const parsedFormat = parsePrintUsingFormat(format);
+  if (parsedFormat.status !== RowStatus.understood) return parsedFormat;
+  const parsedItems = splitPrintUsingItems(match[3]);
+  if (parsedItems.status !== RowStatus.understood) return parsedItems;
+  const fields = parsedFormat.tokens.filter(token => token.type !== "literal");
+  for (let index = 0; index < parsedItems.items.length; index += 1) {
+    const item = parsedItems.items[index];
+    const field = fields[index % fields.length];
+    const isStringField = field.type !== "number";
+    if (isStringField !== (item.type === "string")) {
+      return {
+        status: RowStatus.error,
+        reason: "PRINT USINGの書式と式の型が一致しません。",
+        instruction: null
+      };
+    }
+  }
+  return {
+    status: RowStatus.understood,
+    instruction: {
+      type: "print-using",
+      tokens: parsedFormat.tokens,
+      fieldCount: parsedFormat.fieldCount,
+      items: parsedItems.items,
+      newline: !parsedItems.suppressNewline
+    }
+  };
+}
+
+function formatPrintUsingNumber(value, field) {
+  const decimalText = Math.abs(value).toFixed(field.decimalWidth);
+  const [integerText, fractionText = ""] = decimalText.split(".");
+  const signInField = value < 0 && !field.leadingSign && !field.trailingSign;
+  const integerPart = `${signInField ? "-" : ""}${integerText}`;
+  const overflows = integerPart.length > field.integerWidth;
+  const prefixSign = field.leadingSign ? (value < 0 ? "-" : "+") : "";
+  const suffixSign = field.trailingSign
+    ? (value < 0 ? "-" : field.trailingSign === "+" ? "+" : " ")
+    : "";
+  if (overflows) {
+    return `%${prefixSign}${integerPart}${field.hasDecimalPoint
+      ? `.${fractionText}`
+      : ""}${suffixSign}`;
+  }
+  const integerField = `${" ".repeat(field.integerWidth - integerPart.length)}${integerPart}`;
+  return `${prefixSign}${integerField}${field.hasDecimalPoint
+    ? `.${fractionText}`
+    : ""}${suffixSign}`;
+}
+
+function formatPrintUsingString(value, field) {
+  const characters = Array.from(value);
+  if (field.type === "string-first") return characters[0] ?? "";
+  if (field.type === "string-all") return value;
+  const contents = characters.slice(0, field.width);
+  return `${contents.join("")}${" ".repeat(field.width - contents.length)}`;
+}
+
+function evaluatePrintUsing(instruction, variables, randomState) {
+  const values = [];
+  let nextRandomState = randomState;
+  for (const item of instruction.items) {
+    if (item.type === "string") {
+      values.push({ type: "string", value: item.value });
+      continue;
+    }
+    const evaluated = evaluateExpression(item.expression, variables, 0, nextRandomState);
+    if (!evaluated.ok) return evaluated;
+    values.push({ type: "number", value: evaluated.value });
+    nextRandomState = evaluated.randomState;
+  }
+
+  let output = "";
+  let valueIndex = 0;
+  while (valueIndex < values.length) {
+    const firstValueIndex = valueIndex;
+    for (const token of instruction.tokens) {
+      if (token.type === "literal") {
+        output += token.value;
+      } else if (valueIndex < values.length) {
+        const value = values[valueIndex];
+        output += token.type === "number"
+          ? formatPrintUsingNumber(value.value, token)
+          : formatPrintUsingString(value.value, token);
+        valueIndex += 1;
+      } else if (token.type === "number") {
+        output += " ".repeat(
+          token.integerWidth +
+          (token.hasDecimalPoint ? token.decimalWidth + 1 : 0) +
+          (token.leadingSign || token.trailingSign ? 1 : 0)
+        );
+      } else if (token.type === "string-first") {
+        output += " ";
+      } else if (token.type === "string-width") {
+        output += " ".repeat(token.width);
+      }
+    }
+    if (valueIndex === firstValueIndex) break;
+  }
+  return { ok: true, value: output, randomState: nextRandomState };
+}
+
+function evaluatePrintInstruction(instruction, variables, randomState) {
+  return instruction.type === "print-using"
+    ? evaluatePrintUsing(instruction, variables, randomState)
+    : evaluatePrintItems(instruction.items, variables, randomState);
 }
 
 function parseStatement(text) {
@@ -910,13 +1165,7 @@ function parseStatement(text) {
     if (!argument) {
       return { status: RowStatus.error, reason: "PRINTの内容がありません。" };
     }
-    if (/^USING\b/i.test(argument)) {
-      return {
-        status: RowStatus.uninterpreted,
-        reason: "PRINT USINGは現在未対応です。",
-        instruction: null
-      };
-    }
+    if (/^USING\b/i.test(argument)) return parsePrintUsingStatement(argument);
     const itemParts = splitPrintItems(argument);
     if (itemParts.hasTopLevelComma) {
       return {
@@ -1362,9 +1611,10 @@ export function advanceExecution(analysis, state) {
       ? "重複のため実行対象外"
       : `${row.status}：${row.reasons.join(" ")}`;
     event = { type: "skipped", row, label, step: steps };
-  } else if (row.instruction.type === "print") {
-    const printed = evaluatePrintItems(
-      row.instruction.items,
+  } else if (row.instruction.type === "print" ||
+      row.instruction.type === "print-using") {
+    const printed = evaluatePrintInstruction(
+      row.instruction,
       state.variables,
       state.randomState
     );
@@ -1564,9 +1814,12 @@ export function advanceExecution(analysis, state) {
         nextLine: result ? row.instruction.targetLine : null,
         step: steps
       };
-      if (result && row.instruction.thenInstruction?.type === "print") {
-        const printed = evaluatePrintItems(
-          row.instruction.thenInstruction.items,
+      if (result && (
+        row.instruction.thenInstruction?.type === "print" ||
+        row.instruction.thenInstruction?.type === "print-using"
+      )) {
+        const printed = evaluatePrintInstruction(
+          row.instruction.thenInstruction,
           variables,
           state.randomState
         );

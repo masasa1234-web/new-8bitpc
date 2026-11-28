@@ -1,8 +1,9 @@
-# New8bitPC Windows MVP (through 1-JC)
+# New8bitPC Windows MVP (through 1-JD)
 
 This isolated prototype keeps each entered page's source text unchanged and
 derives line analysis and executable statements from committed pages. It
 supports `PRINT` of string literals, numbers, and numeric expressions;
+`PRINT USING` with basic numeric and string fields;
 `LOCATE` on a fixed 80-column by 25-row text screen; argument-less `CLS` to
 clear that screen; numeric-line `GOTO`,
 `GOSUB`, and argument-less `RETURN`; `REM` as a no-op; and `END` to stop
@@ -15,7 +16,17 @@ verbatim. Nonnegative numbers have one leading and one trailing space; negative
 numbers have their minus sign and one trailing space. Numeric conversion
 currently uses JavaScript's standard number-to-string format; fine details such
 as BASIC-compatible decimal and exponent formatting remain undecided.
-Comma-separated PRINT is uninterpreted.
+Comma-separated ordinary `PRINT` is uninterpreted. `PRINT USING "format";`
+accepts numeric and string expressions separated by `;` or `,`; a trailing
+separator suppresses the newline, and the separator itself adds no output.
+Numeric formats support `#` integer positions, `.` fractional positions,
+leading or trailing `+`, and a trailing `-`; fractional values are rounded to
+the requested number of places. Values that exceed the integer field are
+prefixed with `%`. String formats support `&` (whole string), `!` (first
+character), and `\...\` with spaces between the backslashes (fixed-width,
+left-aligned). The format repeats when it has fewer fields than expressions.
+Unsupported controls such as `**`, `$$`, `^^^^`, `@`, and numeric comma
+grouping make the whole statement uninterpreted; type mismatches are errors.
 `CLS` is logged as one execution step and does not clear the execution log, step
 history, stop-policy state, or input controls. `CLS` with arguments is
 uninterpreted and not executed. Numeric variables and expressions can be
@@ -43,8 +54,9 @@ undefined variables stop that statement with a runtime error. Malformed
 expressions are parse errors; expressions containing unknown functions remain
 uninterpreted and are not partially executed. The supported IF forms are
 `IF expression THEN line-number`, `IF expression THEN PRINT "string"`,
-`IF expression THEN assignment`, `IF expression THEN CLS`, and
-`IF expression THEN END`. A true inline PRINT, assignment, or CLS executes as
+`IF expression THEN assignment`, `IF expression THEN LOCATE`,
+`IF expression THEN CLS`, and `IF expression THEN END`. A true inline PRINT
+(including `PRINT USING`), assignment, LOCATE, or CLS executes as
 part of the IF statement's single step; CLS clears only the program output
 area. A true inline END ends execution in that same single step. A false
 condition skips the THEN statement and advances to the next row. Colon-separated
@@ -55,7 +67,7 @@ unsupported THEN forms remain uninterpreted, while malformed conditions and extr
 the existing error classification from `parseStatement`. GOSUB saves the
 position immediately after the call, including the next statement on the same
 line; RETURN restores it, and RETURN without a matching GOSUB is a runtime
-error. `FOR...NEXT` and comma-separated `PRINT` remain outside this MVP subset.
+error. `FOR...NEXT` and comma-separated ordinary `PRINT` remain outside this MVP subset.
 
 MVP 1-D supports one numeric variable input in `INPUT A` or
 `INPUT "prompt";A` form. It pauses the worker for a dedicated input dialog,
@@ -136,7 +148,8 @@ screen; an invalid coordinate stops execution with a runtime error. PRINT
 overwrites characters from the cursor, moves to the next row on newline, and
 scrolls the screen when advancing past the bottom. `CLS` clears all cells and
 resets the cursor to `(0,0)`. The optional LOCATE cursor switch, `WIDTH`,
-`CONSOLE`, `SCREEN`, and `PRINT USING` are not implemented. The execution log
+`CONSOLE`, and `SCREEN` are not implemented. `PRINT USING` supports only the
+basic controls described above. The execution log
 is separate, retains each LOCATE and CLS step, and shows visited lines, step
 numbers, and skipped-row reasons.
 
@@ -213,6 +226,10 @@ node --test
 13. Run `PRINT "BEFORE"`, `CLS`, `PRINT "AFTER"`, and `END`. Confirm the monitor
     shows only `AFTER`, while the execution log retains all commands and step
     numbers. Confirm `CLS 0` remains uninterpreted and is not executed.
+14. Run `PRINT USING "###.## ";1.2,12.345;` and confirm right-aligned rounded
+    fields `  1.20` and `12.35` appear without a newline. Test `&`, `!`, and
+    `\   \` string fields, plus an overflowing number that is prefixed by `%`.
+    Confirm unsupported controls such as `^^^^` skip the complete statement.
 
 ## MVP 1-B browser acceptance record
 
