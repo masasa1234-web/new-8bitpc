@@ -7,6 +7,10 @@
   --panel: #19212a;
   --muted: #9cabb8;
   --line: #33404b;
+  --diagnostic-error-bg: #A32D2D;
+  --diagnostic-error-fg: #fff;
+  --diagnostic-warning-bg: #EF9F27;
+  --diagnostic-warning-fg: #412402;
 }
 
 * { box-sizing: border-box; }
@@ -211,6 +215,15 @@ textarea:focus, button:focus-visible { outline: 2px solid #75c4e6; outline-offse
 .row-card[data-status="誤り"] .row-status { color: #ffaaaa; }
 .row-card[data-status="未解釈"] .row-status, .row-card[data-status="参照待ち"] .row-status { color: #f2d18a; }
 .row-source, .log-source { margin: 0; overflow-wrap: anywhere; font: 13px/1.55 Consolas, "Cascadia Mono", monospace; }
+.row-source { white-space: pre-wrap; }
+.diagnostic-highlight--error {
+  background-color: var(--diagnostic-error-bg);
+  color: var(--diagnostic-error-fg);
+}
+.diagnostic-highlight--warning {
+  background-color: var(--diagnostic-warning-bg);
+  color: var(--diagnostic-warning-fg);
+}
 .row-reason, .log-detail { margin: 5px 0 0; color: #e6c6a0; font-size: .82rem; overflow-wrap: anywhere; }
 .correction-button { margin-top: 8px; padding: 5px 9px; font-size: .8rem; }
 .correction-form { display: flex; flex-direction: column; gap: 8px; margin-top: 8px; }

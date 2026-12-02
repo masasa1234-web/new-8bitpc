@@ -72,6 +72,29 @@ test("monitor rendering displays the virtual screen buffer without wrapping colu
   assert.doesNotMatch(appJs, /monitorScreen\.scrollTop = monitorScreen\.scrollHeight;/);
 });
 
+test("diagnostic colors use centralized tokens and keep source whitespace", () => {
+  for (const token of [
+    "--diagnostic-error-bg: #A32D2D",
+    "--diagnostic-error-fg: #fff",
+    "--diagnostic-warning-bg: #EF9F27",
+    "--diagnostic-warning-fg: #412402"
+  ]) {
+    assert.ok(styles.includes(token), `diagnostic palette defines ${token}`);
+  }
+  assert.match(styles, /\.row-source \{ white-space: pre-wrap; \}/);
+  assert.match(styles, /\.row-source, \.log-source \{[^}]*overflow-wrap: anywhere;/);
+  for (const selector of [
+    ".diagnostic-highlight--error",
+    ".diagnostic-highlight--warning"
+  ]) {
+    const rule = new RegExp(`${selector.replaceAll("-", "\\-")}\\s*\\{([^}]*)\\}`).exec(styles);
+    assert.ok(rule, `${selector} styles exist`);
+    assert.match(rule[1], /background-color:/);
+    assert.match(rule[1], /color:/);
+    assert.doesNotMatch(rule[1], /font-weight|font-size|letter-spacing|padding|border/);
+  }
+});
+
 test("IF THEN CLS and stop-policy scope stay aligned in both READMEs", () => {
   assert.match(japaneseReadme, /`IF 式 THEN CLS`/);
   assert.match(japaneseReadme, /`THEN CLS 0`/);

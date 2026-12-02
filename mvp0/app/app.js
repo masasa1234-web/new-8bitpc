@@ -1,5 +1,9 @@
 import { parseInputNumber } from "../src/basic.js";
 import {
+  appendDiagnosticText,
+  getRowDiagnosticRanges
+} from "./diagnostic-highlights.js";
+import {
   commitPage,
   completeProgram,
   correctSourceLine,
@@ -183,7 +187,8 @@ function renderAnalysis() {
       });
       card.append(form);
     } else {
-      appendText(card, "p", "row-source", row.sourceText);
+      const sourceElement = appendText(card, "p", "row-source", "");
+      appendDiagnosticText(sourceElement, row.sourceText, getRowDiagnosticRanges(row));
       if (row.reasons.length) appendText(card, "p", "row-reason", row.reasons.join(" "));
       const edit = document.createElement("button");
       edit.type = "button";
