@@ -1,6 +1,6 @@
 # BASIC搭載パソコン・ホビーパソコン 機種別資料
 
-調査日: 2026-12-02
+調査日: 2026-12-02（既存17資料）、2026-12-03（MSX1、ファミリーベーシック）
 
 本ディレクトリは機種ごとの独立した調査記録である。
 各機種の記録は、確認済み事実、観察、推測、未確認事項、出典、更新履歴を分離している。
@@ -28,4 +28,6 @@
 - [Sinclair ZX Spectrum](zx-spectrum.md)
 - [Acorn BBC Micro Model B](bbc-micro-model-b.md)
 - [Amstrad CPC 464](amstrad-cpc-464.md)
+- [MSX1（規格）](msx1.md)
+- [ファミリーベーシック](family-basic.md)
 
