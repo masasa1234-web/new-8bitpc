@@ -1,7 +1,7 @@
 # ファミリーベーシック
 
 調査日: 2026-12-03
-出典取得日: 2026-12-03
+出典取得日: 2026-12-03、2026-12-04（転記）
 資料段階: 二次資料による機種記録
 
 ## 確認済み（製品概要）
@@ -49,6 +49,21 @@
 - キーボードやデータレコーダの型式、接続仕様、標準・別売構成の詳細
 - BASIC命令・画面機能の一次資料による確認。メーカーのマニュアル等は未取得で、記事本文も資料内に保存していない
 
+## 一次資料の所在
+
+以下はすべてチャットでの検索結果（Claudeによる調査、2026-12-04）の転記であり、**転記(ORCA未再確認)**。URLの到達確認はしていない。資料本文は保存していない。
+
+- Family Basic v2.1 Manual — https://archive.org/details/family-basic-v2-1-manual-600dpi-ozidual
+  種別: 一次（キーボード付属の説明書の600dpiスキャンとの転記）。アイテムサイズは約13.3GBとの説明。画像のため本文未読との転記。LOCATE、INKEY$、STICK、STRIG、CLSの記載と文字画面寸法は未確認との転記。
+- V3の一次資料: 所在未確認との転記。
+- 非公式V3リファレンス — https://www.famicomworld.com/forum/index.php?msg=140586
+  種別: 二次資料（有志によるファン製、CC-BY-SAとの転記）。リンク切れの可能性があるとの注記も転記。
+- Family BASIC向けとされるプログラム — https://gist.github.com/channel2007/72250dcfcc8d217f401090ef6352dac7
+  種別: 二次資料。CLS、LOCATE、STICK、STRIGを使うコードがあるとの転記。命令仕様の裏づけではない。
+- V3の空きメモリ数値 — https://themushroomkingdom.net/fb3.shtml
+  種別: 二次資料。4,086バイトという数値が記載され、既存の記載と一致するとの転記。
+- 雑誌掲載リスト — Micom BASIC Magazine 1989年7月号（https://archive.org/stream/micomBASIC_1989-07#page/n83/mode/2up）、1993年5月号（https://archive.org/stream/micomBASIC_1993-05#page/n90/mode/2up）。雑誌資料で、Family BASICのリストがあるとの情報は未読との転記。
+
 ## 出典
 
 - [J14] ファミリーベーシック — https://ja.wikipedia.org/wiki/ファミリーベーシック
@@ -56,3 +71,4 @@
 ## 更新履歴
 
 - 2026-12-03: 取得した二次資料に基づき初版作成。記事の版表記とハードウェア節の加筆表示を記録し、未確認事項を分離。
+- 2026-12-04: 一次資料の所在と関連する参照先を「転記(ORCA未再確認)」として追記。チャット検索結果の転記、ORCA未再確認。
