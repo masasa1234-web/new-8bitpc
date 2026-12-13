@@ -27,6 +27,18 @@ character), and `\...\` with spaces between the backslashes (fixed-width,
 left-aligned). The format repeats when it has fewer fields than expressions.
 Unsupported controls such as `**`, `$$`, `^^^^`, `@`, and numeric comma
 grouping make the whole statement uninterpreted; type mismatches are errors.
+Page-image-confirmed behavior: On pp. 2-183–184, `PRINT` without arguments
+emits only a line break. On p. 2-217, `SPC` may be used only in an output
+statement, and `SPC(7)` outputs seven spaces. Allowed values are -32768
+through 32768, inclusive. Negative values are treated as 0; positive values
+at least as large as the current horizontal display width are replaced by the
+remainder after division by that width. The SPC image does not show the manual
+title or edition; these remain unconfirmed.
+
+Provisional implementation decision—not stated on p. 2-217: fractional and
+out-of-range `SPC` arguments stop with a runtime error. `WIDTH` is unsupported,
+so the current horizontal display width is fixed at 80; revisit this at stage
+7.
 `CLS` is logged as one execution step and does not clear the execution log, step
 history, stop-policy state, or input controls. `CLS` with arguments is
 uninterpreted and not executed. Numeric variables and expressions can be

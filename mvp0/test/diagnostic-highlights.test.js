@@ -142,9 +142,9 @@ test("unsupported ELSE syntax falls back to highlighting the whole IF", () => {
 });
 
 test("parse errors use error highlighting while understood statements remain plain", () => {
-  const errorRow = analyzeProgram("10 PRINT").rows[0];
+  const errorRow = analyzeProgram("10 PRINT (").rows[0];
   assert.deepEqual(getRowDiagnosticRanges(errorRow), [
-    { start: 3, end: 8, kind: "error" }
+    { start: 3, end: errorRow.sourceText.length, kind: "error" }
   ]);
   const understoodRow = analyzeProgram('10 PRINT "OK"').rows[0];
   assert.deepEqual(getRowDiagnosticRanges(understoodRow), []);

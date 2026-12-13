@@ -1177,6 +1177,120 @@ test("IF THEN colon-separated tails are conditional and ELSE remains unsupported
     .every(row => row.reasons.join(" ").length > 0));
 });
 
+test("IF THEN BEEP:GOTO skips BEEP and conditionally takes GOTO", () => {
+  for (const { condition, expectedValue, expectGoto } of [
+    { condition: 1, expectedValue: 3, expectGoto: true },
+    { condition: 0, expectedValue: 2, expectGoto: false }
+  ]) {
+    const analysis = analyzeProgram(
+      `10 Z=${condition}\n` +
+      "20 IF Z=1 THEN BEEP:GOTO 50\n" +
+      "30 Z=2\n" +
+      "40 END\n" +
+      "50 Z=3\n" +
+      "60 END"
+    );
+    assert.equal(analysis.rows[1].status, RowStatus.uninterpreted);
+    assert.equal(analysis.rows[1].instruction.type, "if-sequence");
+
+    let state = createExecutionState();
+    const events = [];
+    for (let step = 0; step < 20; step += 1) {
+      const result = advanceExecution(analysis, state);
+      state = result.state;
+      if (!result.event) break;
+      events.push(result.event);
+      if (result.event.type === "end" || result.event.type === "runtime-error") break;
+    }
+
+    assert.equal(state.variables.Z, expectedValue);
+    assert.equal(events.some(event =>
+      event.type === "skipped" &&
+      event.row.lineNumber === 20
+    ), expectGoto);
+    assert.equal(events.some(event =>
+      event.type === "if" && event.row.lineNumber === 20
+    ), true);
+    assert.equal(events.some(event =>
+      event.type === "goto" && event.targetLine === 50
+    ), expectGoto);
+  }
+});
+
+test("SPC p.2-217 確認済み: numeric expressions are output spacing items", () => {
+  const analysis = analyzeProgram(
+    '10 N=1+2\n' +
+    '20 PRINT "A";SPC(N);"B"\n' +
+    "30 END"
+  );
+  assert.ok(analysis.rows.every(row => row.status === RowStatus.understood));
+
+  let state = createExecutionState();
+  state = advanceExecution(analysis, state).state;
+  const printed = advanceExecution(analysis, state);
+
+  assert.equal(printed.event.type, "print");
+  assert.equal(printed.event.value, "A   B");
+  assert.equal(printed.event.screen[0].slice(0, 5), "A   B");
+});
+
+test("SPC p.2-217 確認済み: negative values are zero and width multiples use remainder, including 32768", () => {
+  const analysis = analyzeProgram(
+    '10 PRINT "A";SPC(-1);"B";SPC(-32768);"C";SPC(80);"D";SPC(32768);"E"\n' +
+    "20 END"
+  );
+  const printed = advanceExecution(analysis, createExecutionState());
+
+  assert.equal(analysis.rows[0].status, RowStatus.understood);
+  assert.equal(printed.event.type, "print");
+  assert.equal(printed.event.value, `ABCD${" ".repeat(48)}E`);
+});
+
+test("SPC p.2-217 確認済み: SPC(7) outputs seven spaces", () => {
+  const analysis = analyzeProgram("10 PRINT SPC(7)\n20 END");
+  const printed = advanceExecution(analysis, createExecutionState());
+
+  assert.equal(analysis.rows[0].status, RowStatus.understood);
+  assert.equal(printed.event.type, "print");
+  assert.equal(printed.event.value, " ".repeat(7));
+});
+
+test("SPC p.2-217 暫定（実装判断、ページに記載なし）: fractional and out-of-range arguments stop", () => {
+  for (const value of ["1.5", "-32769", "32769"]) {
+    const analysis = analyzeProgram(`10 PRINT SPC(${value})\n20 END`);
+    const result = advanceExecution(analysis, createExecutionState());
+
+    assert.equal(analysis.rows[0].status, RowStatus.understood);
+    assert.equal(result.event.type, "runtime-error");
+    assert.match(result.event.reason, /未確認/);
+  }
+});
+
+test("argument-less PRINT emits only a line break", () => {
+  const analysis = analyzeProgram(
+    '10 PRINT "A";\n' +
+    "20 PRINT\n" +
+    '30 PRINT "B"\n' +
+    "40 END"
+  );
+  assert.ok(analysis.rows.every(row => row.status === RowStatus.understood));
+
+  let state = createExecutionState();
+  const first = advanceExecution(analysis, state);
+  state = first.state;
+  const blankLine = advanceExecution(analysis, state);
+  state = blankLine.state;
+  const last = advanceExecution(analysis, state);
+
+  assert.equal(first.event.value, "A");
+  assert.equal(first.event.newline, false);
+  assert.equal(blankLine.event.type, "print");
+  assert.equal(blankLine.event.value, "");
+  assert.equal(blankLine.event.newline, true);
+  assert.equal(last.event.screen[0][0], "A");
+  assert.equal(last.event.screen[1][0], "B");
+});
+
 test("IF THEN supported statements retain parseStatement error classifications", () => {
   const analysis = analyzeProgram(
     '10 IF A=1 THEN PRINT "BROKEN\n' +

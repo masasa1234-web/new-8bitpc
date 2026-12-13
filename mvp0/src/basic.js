@@ -346,7 +346,7 @@ function formatPrintNumber(value) {
   return `${value >= 0 ? " " : ""}${text} `;
 }
 
-function evaluatePrintItems(items, variables, randomState) {
+function evaluatePrintItems(items, variables, randomState, screenWidth) {
   let value = "";
   let nextRandomState = randomState;
   for (const item of items) {
@@ -356,7 +356,30 @@ function evaluatePrintItems(items, variables, randomState) {
     }
     const evaluated = evaluateExpression(item.expression, variables, 0, nextRandomState);
     if (!evaluated.ok) return evaluated;
-    value += formatPrintNumber(evaluated.value);
+    if (item.type === "spc") {
+      // 暫定（実装判断、p.2-217に記載なし）：小数・範囲外は実行時エラーにする。
+      if (!Number.isInteger(evaluated.value)) {
+        return {
+          ok: false,
+          error: "SPCの小数引数の扱いは未確認のため実行できません。"
+        };
+      }
+      if (evaluated.value < -32768 || evaluated.value > 32768) {
+        return {
+          ok: false,
+          error: "SPCの範囲外引数の扱いは未確認のため実行できません。"
+        };
+      }
+      // screenWidth は現在の水平表示文字数。WIDTH未対応のため現行は80固定、段階7で見直す。
+      const spaces = evaluated.value < 0
+        ? 0
+        : evaluated.value >= screenWidth
+          ? evaluated.value % screenWidth
+          : evaluated.value;
+      value += " ".repeat(spaces);
+    } else {
+      value += formatPrintNumber(evaluated.value);
+    }
     nextRandomState = evaluated.randomState;
   }
   return { ok: true, value, randomState: nextRandomState };
@@ -798,6 +821,28 @@ function parsePrintItem(text) {
       instruction: null
     };
   }
+  const spcMatch = /^SPC\s*\(([\s\S]*)\)$/i.exec(item);
+  if (spcMatch) {
+    const parsed = parseExpression(spcMatch[1]);
+    if (parsed.status === "error") {
+      return {
+        status: RowStatus.error,
+        reason: "SPCの式の書式が不正です。",
+        instruction: null
+      };
+    }
+    if (parsed.status === "uninterpreted") {
+      return {
+        status: RowStatus.uninterpreted,
+        reason: "SPCの式に未対応の関数が含まれています。",
+        instruction: null
+      };
+    }
+    return {
+      status: RowStatus.understood,
+      item: { type: "spc", expression: parsed.expression }
+    };
+  }
   const parsed = parseExpression(item);
   if (parsed.status === "error") {
     return { status: RowStatus.error, reason: "PRINTの式の書式が不正です。", instruction: null };
@@ -1064,10 +1109,10 @@ function evaluatePrintUsing(instruction, variables, randomState) {
   return { ok: true, value: output, randomState: nextRandomState };
 }
 
-function evaluatePrintInstruction(instruction, variables, randomState) {
+function evaluatePrintInstruction(instruction, variables, randomState, screenWidth) {
   return instruction.type === "print-using"
     ? evaluatePrintUsing(instruction, variables, randomState)
-    : evaluatePrintItems(instruction.items, variables, randomState);
+    : evaluatePrintItems(instruction.items, variables, randomState, screenWidth);
 }
 
 function parseStatement(text) {
@@ -1181,7 +1226,10 @@ function parseStatement(text) {
 
   if (command === "PRINT") {
     if (!argument) {
-      return { status: RowStatus.error, reason: "PRINTの内容がありません。" };
+      return {
+        status: RowStatus.understood,
+        instruction: { type: "print", items: [], newline: true }
+      };
     }
     if (/^USING\b/i.test(argument)) return parsePrintUsingStatement(argument);
     const itemParts = splitPrintItems(argument);
@@ -1639,7 +1687,8 @@ export function advanceExecution(analysis, state) {
     const printed = evaluatePrintInstruction(
       row.instruction,
       state.variables,
-      state.randomState
+      state.randomState,
+      state.screenWidth ?? DEFAULT_SCREEN_WIDTH
     );
     if (!printed.ok) {
       done = true;
@@ -1851,7 +1900,8 @@ export function advanceExecution(analysis, state) {
         const printed = evaluatePrintInstruction(
           row.instruction.thenInstruction,
           variables,
-          state.randomState
+          state.randomState,
+          state.screenWidth ?? DEFAULT_SCREEN_WIDTH
         );
         if (!printed.ok) {
           done = true;
