@@ -2420,14 +2420,66 @@ test("FOR p.2-81 暫定: a string loop variable stops at runtime", () => {
   assert.match(result.event.reason, /文字変数/);
 });
 
-test("FOR/NEXT p.2-81 暫定: nested FOR stops until stage 2-B", () => {
-  const analysis = analyzeProgram("10 FOR I=1 TO 2:FOR J=1 TO 2:NEXT:NEXT");
+test("FOR/NEXT stage 2-B: Hanoi lines 70-100 shape supports two nested loops and omitted NEXT variables", () => {
+  const analysis = analyzeProgram(
+    "60 N=2:A=0\n" +
+    "70 FOR I=1 TO 3:B=I\n" +
+    "80 FOR J=1 TO N:A=A+1:NEXT\n" +
+    "100 NEXT:PRINT A"
+  );
+  assert.ok(analysis.rows.every(row => row.status === RowStatus.understood));
+
+  let state = createExecutionState();
+  const events = [];
+  while (!state.done) {
+    const result = advanceExecution(analysis, state);
+    state = result.state;
+    if (result.event) events.push(result.event);
+  }
+
+  assert.equal(state.variables.A, 6);
+  assert.equal(state.variables.B, 3);
+  assert.equal(events.at(-1).type, "print");
+  assert.equal(events.at(-1).value, " 6 ");
+});
+
+test("FOR/NEXT stage 2-B: nested loops accept matching named NEXT variables", () => {
+  const analysis = analyzeProgram(
+    "10 A=0:FOR I=1 TO 2:FOR J=1 TO 2:A=A+1:NEXT J:NEXT I"
+  );
   assert.equal(analysis.rows[0].status, RowStatus.understood);
 
-  let state = advanceExecution(analysis, createExecutionState()).state;
+  let state = createExecutionState();
+  while (!state.done) {
+    state = advanceExecution(analysis, state).state;
+  }
+  assert.equal(state.variables.A, 4);
+});
+
+test("FOR/NEXT stage 2-B: a non-executing inner loop skips to its NEXT and preserves the outer loop", () => {
+  const analysis = analyzeProgram(
+    "10 A=0:FOR I=1 TO 2:FOR J=3 TO 1:A=A+1:NEXT:NEXT I"
+  );
+  assert.equal(analysis.rows[0].status, RowStatus.understood);
+
+  let state = createExecutionState();
+  while (!state.done) {
+    state = advanceExecution(analysis, state).state;
+  }
+  assert.equal(state.variables.A, 0);
+  assert.equal(state.variables.I, 3);
+  assert.equal(state.variables.J, 3);
+});
+
+test("FOR/NEXT stage 2-B provisional: nesting beyond two levels stops", () => {
+  const analysis = analyzeProgram("10 FOR I=1 TO 2:FOR J=1 TO 2:FOR K=1 TO 2");
+  let state = createExecutionState();
+  state = advanceExecution(analysis, state).state;
+  state = advanceExecution(analysis, state).state;
   const result = advanceExecution(analysis, state);
+
   assert.equal(result.event.type, "runtime-error");
-  assert.match(result.event.reason, /入れ子.*段階2-B/);
+  assert.match(result.event.reason, /2重を超える/);
 });
 
 test("FOR/NEXT p.2-81 コード確認: FOR body and NEXT each count as one execution step", () => {

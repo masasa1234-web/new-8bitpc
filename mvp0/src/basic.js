@@ -1911,12 +1911,12 @@ export function advanceExecution(analysis, state) {
     }
   } else if (row.instruction.type === "for") {
     const instruction = row.instruction;
-    if (forStack.length > 0) {
+    if (forStack.length >= 2) {
       done = true;
       event = {
         type: "runtime-error",
         row,
-        reason: "暫定: FORの入れ子は段階2-Bで対応します。",
+        reason: "暫定: 2重を超えるFORの入れ子は未対応です。",
         step: steps
       };
     } else if (instruction.variable.endsWith("$")) {

@@ -40,22 +40,24 @@ out-of-range `SPC` arguments stop with a runtime error. `WIDTH` is unsupported,
 so the current horizontal display width is fixed at 80; revisit this at stage
 7.
 Stage 2-A executes `FOR variable = initial TO terminal` (with STEP omitted,
-therefore incrementing by 1) and a single `NEXT`. The behavior confirmed on
-pp. 2-81–2-82 is that the loop variable is numeric, the body is skipped and the
-initial value is retained when the initial value exceeds the terminal value,
-and the terminal value is included. Treating a variable-less NEXT as matching
-the innermost FOR is derived from the manual's nesting rule. Same-line and
-multi-line control flow, returning to a statement after FOR on the same line,
-and continuing with a same-line statement after NEXT are behaviors verified in
-this implementation.
+therefore incrementing by 1); stage 2-B supports FOR/NEXT nested to two levels.
+The behavior confirmed on pp. 2-81–2-82 is that the loop variable is numeric,
+the body is skipped and the initial value is retained when the initial value
+exceeds the terminal value, and the terminal value is included. Treating a
+variable-less NEXT as matching the innermost FOR is derived from the manual's
+nesting rule. The supplied completed Hanoi text for lines 70–100 has outer
+`FOR I=1 TO 3`, inner `FOR J=1 TO N`, and NEXT statements without variables.
+Same-line and multi-line control flow, returning to a statement after FOR on
+the same line, and continuing with a same-line statement after NEXT are
+behaviors verified in this implementation.
 
 Provisional runtime-error choices not specified on p. 2-81: a NEXT variable
-that differs from the active FOR variable stops execution; nested FOR stops
-with a runtime error until stage 2-B. Page 2-81 disallows string loop
+that differs from the innermost active FOR variable stops execution; nesting
+beyond two levels, string loop variables, NEXT without an active FOR, and a
+non-executing FOR without a matching NEXT also stop execution. These error
+behaviors are not confirmed manual semantics. Page 2-81 disallows string loop
 variables, but reporting that restriction as a runtime error is an
-implementation choice. For safety, execution also stops if NEXT is reached
-without an active FOR, or if a non-executing FOR has no matching NEXT; these
-error behaviors are not confirmed manual semantics. The current
+implementation choice. The current
 numeric-variable model does not distinguish integer, single-precision, and
 double-precision types; type-specific behavior is unconfirmed. Variables with
 type suffixes such as `#` cannot be represented in the current syntax, so
