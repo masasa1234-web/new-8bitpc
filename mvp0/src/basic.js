@@ -129,6 +129,9 @@ class ExpressionParser {
     if (this.position >= this.tokens.length) return null;
     const token = this.tokens[this.position];
     this.position += 1;
+    if (token.type === "string") {
+      return { type: "string", value: token.value };
+    }
     if (token.type === "number") {
       return { type: "number", value: token.value };
     }
@@ -247,6 +250,27 @@ function tokenizeExpression(text) {
       position += 1;
       continue;
     }
+    if (character === '"') {
+      position += 1;
+      let value = "";
+      let closed = false;
+      while (position < text.length) {
+        if (text[position] !== '"') {
+          value += text[position];
+          position += 1;
+        } else if (text[position + 1] === '"') {
+          value += '"';
+          position += 2;
+        } else {
+          position += 1;
+          closed = true;
+          break;
+        }
+      }
+      if (!closed) return null;
+      tokens.push({ type: "string", value });
+      continue;
+    }
     if (/[0-9]/.test(character) || (character === "." && /[0-9]/.test(text[position + 1] ?? ""))) {
       const match = /^(?:\d+(?:\.\d*)?|\.\d+)/.exec(text.slice(position));
       if (!match) return null;
@@ -257,7 +281,7 @@ function tokenizeExpression(text) {
       continue;
     }
     if (/[A-Za-z]/.test(character)) {
-      const match = /^[A-Za-z][A-Za-z0-9]*/.exec(text.slice(position));
+      const match = /^[A-Za-z][A-Za-z0-9]*\$?/.exec(text.slice(position));
       if (!match) return null;
       tokens.push({ type: "identifier", value: match[0] });
       position += match[0].length;
@@ -292,6 +316,9 @@ function evaluateExpression(expression, variables, depth = 0, randomState) {
   if (expression.type === "number") {
     return { ok: true, value: expression.value, randomState: generator };
   }
+  if (expression.type === "string") {
+    return { ok: true, value: expression.value, randomState: generator };
+  }
   if (expression.type === "variable") {
     if (!Object.prototype.hasOwnProperty.call(variables, expression.name)) {
       return { ok: false, error: `変数${expression.name}は未定義です。` };
@@ -305,6 +332,9 @@ function evaluateExpression(expression, variables, depth = 0, randomState) {
     }
     const argument = evaluateExpression(expression.argument, variables, depth + 1, generator);
     if (!argument.ok) return argument;
+    if (typeof argument.value !== "number") {
+      return { ok: false, error: "暫定: 数値関数の引数は数値でなければなりません。" };
+    }
     const value = expression.name === "INT"
       ? Math.floor(argument.value)
       : Math.abs(argument.value);
@@ -313,12 +343,41 @@ function evaluateExpression(expression, variables, depth = 0, randomState) {
   if (expression.type === "unary-minus") {
     const operand = evaluateExpression(expression.operand, variables, depth + 1, generator);
     if (!operand.ok) return operand;
+    if (typeof operand.value !== "number") {
+      return { ok: false, error: "暫定: 数値と文字列の型が一致しません。" };
+    }
     return { ok: true, value: -operand.value, randomState: operand.randomState };
   }
   const left = evaluateExpression(expression.left, variables, depth + 1, generator);
   if (!left.ok) return left;
   const right = evaluateExpression(expression.right, variables, depth + 1, left.randomState);
   if (!right.ok) return right;
+  const leftIsString = typeof left.value === "string";
+  const rightIsString = typeof right.value === "string";
+  if (leftIsString !== rightIsString) {
+    return { ok: false, error: "暫定: 数値と文字列の型が一致しません。" };
+  }
+  if (leftIsString) {
+    if (expression.operator === "+") {
+      return {
+        ok: true,
+        value: left.value + right.value,
+        randomState: right.randomState
+      };
+    }
+    if (expression.operator === "=" || expression.operator === "<>") {
+      const equal = left.value === right.value;
+      return {
+        ok: true,
+        value: (expression.operator === "=" ? equal : !equal) ? -1 : 0,
+        randomState: right.randomState
+      };
+    }
+    if (["<", "<=", ">", ">="].includes(expression.operator)) {
+      return { ok: false, error: "文字列の大小比較は未対応です。" };
+    }
+    return { ok: false, error: "暫定: 数値と文字列の型が一致しません。" };
+  }
   let value;
   switch (expression.operator) {
     case "+": value = left.value + right.value; break;
@@ -357,6 +416,9 @@ function evaluatePrintItems(items, variables, randomState, screenWidth) {
     const evaluated = evaluateExpression(item.expression, variables, 0, nextRandomState);
     if (!evaluated.ok) return evaluated;
     if (item.type === "spc") {
+      if (typeof evaluated.value !== "number") {
+        return { ok: false, error: "暫定: SPCには数値を指定してください。" };
+      }
       // 暫定（実装判断、p.2-217に記載なし）：小数・範囲外は実行時エラーにする。
       if (!Number.isInteger(evaluated.value)) {
         return {
@@ -378,7 +440,9 @@ function evaluatePrintItems(items, variables, randomState, screenWidth) {
           : evaluated.value;
       value += " ".repeat(spaces);
     } else {
-      value += formatPrintNumber(evaluated.value);
+      value += typeof evaluated.value === "string"
+        ? evaluated.value
+        : formatPrintNumber(evaluated.value);
     }
     nextRandomState = evaluated.randomState;
   }
@@ -534,6 +598,9 @@ function evaluateLocate(instruction, state) {
     )
     : { ok: true, value: state.cursorY ?? 0, randomState: x.randomState };
   if (!y.ok) return y;
+  if (typeof x.value !== "number" || typeof y.value !== "number") {
+    return { ok: false, error: "暫定: LOCATEには数値座標を指定してください。" };
+  }
   if (!Number.isInteger(x.value) || !Number.isInteger(y.value)) {
     return { ok: false, error: "LOCATEの座標は整数で指定してください。" };
   }
@@ -560,7 +627,7 @@ function evaluateLocate(instruction, state) {
 }
 
 function parseAssignment(text) {
-  const assignment = /^([A-Za-z][A-Za-z0-9]*)\s*=(.*)$/s.exec(text.trim());
+  const assignment = /^([A-Za-z][A-Za-z0-9]*\$?)\s*=(.*)$/s.exec(text.trim());
   if (!assignment) return null;
   const variable = assignment[1].toUpperCase();
   const expressionText = assignment[2].trim();
@@ -583,6 +650,13 @@ function parseAssignment(text) {
     status: RowStatus.understood,
     instruction: { type: "assign", variable, expression: parsed.expression }
   };
+}
+
+function getAssignmentTypeError(variable, value) {
+  const expectedType = variable.endsWith("$") ? "string" : "number";
+  return typeof value === expectedType
+    ? null
+    : `暫定: 変数${variable}には${expectedType === "string" ? "文字列" : "数値"}を代入してください。`;
 }
 
 function parseForStatement(argument) {
@@ -1074,7 +1148,7 @@ function parsePrintUsingStatement(argument) {
     const item = parsedItems.items[index];
     const field = fields[index % fields.length];
     const isStringField = field.type !== "number";
-    if (isStringField !== (item.type === "string")) {
+    if (item.type === "string" && !isStringField) {
       return {
         status: RowStatus.error,
         reason: "PRINT USINGの書式と式の型が一致しません。",
@@ -1133,7 +1207,10 @@ function evaluatePrintUsing(instruction, variables, randomState) {
     }
     const evaluated = evaluateExpression(item.expression, variables, 0, nextRandomState);
     if (!evaluated.ok) return evaluated;
-    values.push({ type: "number", value: evaluated.value });
+    values.push({
+      type: typeof evaluated.value === "string" ? "string" : "number",
+      value: evaluated.value
+    });
     nextRandomState = evaluated.randomState;
   }
 
@@ -1146,6 +1223,13 @@ function evaluatePrintUsing(instruction, variables, randomState) {
         output += token.value;
       } else if (valueIndex < values.length) {
         const value = values[valueIndex];
+        const expectsString = token.type !== "number";
+        if (expectsString !== (value.type === "string")) {
+          return {
+            ok: false,
+            error: "暫定: PRINT USINGの書式と式の型が一致しません。"
+          };
+        }
         output += token.type === "number"
           ? formatPrintUsingNumber(value.value, token)
           : formatPrintUsingString(value.value, token);
@@ -1859,6 +1943,14 @@ export function advanceExecution(analysis, state) {
           step: steps
         };
         position = state.position + 1;
+      } else if (typeof evaluated.value !== "number") {
+        done = true;
+        event = {
+          type: "runtime-error",
+          row,
+          reason: "暫定: RANDOMIZEには数値を指定してください。",
+          step: steps
+        };
       } else {
         randomSeed = normalizeRandomSeed(evaluated.value);
         seedSource = "specified";
@@ -1899,15 +1991,21 @@ export function advanceExecution(analysis, state) {
         step: steps
       };
     } else {
-      variables[row.instruction.variable] = evaluated.value;
-      state = { ...state, variables, randomState: evaluated.randomState };
-      event = {
-        type: "assign",
-        row,
-        variable: row.instruction.variable,
-        value: evaluated.value,
-        step: steps
-      };
+      const typeError = getAssignmentTypeError(row.instruction.variable, evaluated.value);
+      if (typeError) {
+        done = true;
+        event = { type: "runtime-error", row, reason: typeError, step: steps };
+      } else {
+        variables[row.instruction.variable] = evaluated.value;
+        state = { ...state, variables, randomState: evaluated.randomState };
+        event = {
+          type: "assign",
+          row,
+          variable: row.instruction.variable,
+          value: evaluated.value,
+          step: steps
+        };
+      }
     }
   } else if (row.instruction.type === "for") {
     const instruction = row.instruction;
@@ -1949,6 +2047,14 @@ export function advanceExecution(analysis, state) {
           type: "runtime-error",
           row,
           reason: initial.ok ? terminal.error : initial.error,
+          step: steps
+        };
+      } else if (typeof initial.value !== "number" || typeof terminal.value !== "number") {
+        done = true;
+        event = {
+          type: "runtime-error",
+          row,
+          reason: "暫定: FORには数値の初期値と終値を指定してください。",
           step: steps
         };
       } else {
@@ -2088,6 +2194,14 @@ export function advanceExecution(analysis, state) {
         reason: evaluated.error,
         step: steps
       };
+    } else if (typeof evaluated.value !== "number") {
+      done = true;
+      event = {
+        type: "runtime-error",
+        row,
+        reason: "暫定: IFの条件式は数値結果でなければなりません。",
+        step: steps
+      };
     } else {
       state = { ...state, randomState: evaluated.randomState };
       const result = evaluated.value !== 0;
@@ -2116,6 +2230,14 @@ export function advanceExecution(analysis, state) {
         type: "runtime-error",
         row,
         reason: evaluated.error,
+        step: steps
+      };
+    } else if (typeof evaluated.value !== "number") {
+      done = true;
+      event = {
+        type: "runtime-error",
+        row,
+        reason: "暫定: IFの条件式は数値結果でなければなりません。",
         step: steps
       };
     } else {
@@ -2203,16 +2325,28 @@ export function advanceExecution(analysis, state) {
             step: steps
           };
         } else {
-          variables[assignment.variable] = assigned.value;
-          state = { ...state, variables, randomState: assigned.randomState };
-          event = {
-            type: "assign",
-            row,
-            variable: assignment.variable,
-            value: assigned.value,
-            conditional: true,
-            step: steps
-          };
+          const typeError = getAssignmentTypeError(assignment.variable, assigned.value);
+          if (typeError) {
+            done = true;
+            event = {
+              type: "runtime-error",
+              row,
+              reason: typeError,
+              conditional: true,
+              step: steps
+            };
+          } else {
+            variables[assignment.variable] = assigned.value;
+            state = { ...state, variables, randomState: assigned.randomState };
+            event = {
+              type: "assign",
+              row,
+              variable: assignment.variable,
+              value: assigned.value,
+              conditional: true,
+              step: steps
+            };
+          }
         }
       } else if (result && row.instruction.thenInstruction?.type === "locate") {
         const located = evaluateLocate(row.instruction.thenInstruction, state);

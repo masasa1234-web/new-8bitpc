@@ -2,7 +2,8 @@
 
 This isolated prototype keeps each entered page's source text unchanged and
 derives line analysis and executable statements from committed pages. It
-supports `PRINT` of string literals, numbers, and numeric expressions;
+supports `PRINT` of string literals, scalar string variables, numbers, and
+numeric expressions;
 `PRINT USING` with basic numeric and string fields;
 `LOCATE` on a fixed 80-column by 25-row text screen; argument-less `CLS` to
 clear that screen; numeric-line `GOTO`,
@@ -65,16 +66,39 @@ double-precision variables cannot be modeled independently.
 Non-integer values and general FOR/NEXT mismatch behavior remain unconfirmed.
 STEP, negative STEP, and multiple variables in NEXT are unsupported and
 deferred to stage 2-C or later.
+
+Stage 3 supports assigning string literals to scalar string variables,
+concatenating strings with `+`, displaying them with ordinary `PRINT`, and
+comparing them with `=` and `<>` in IF conditions. The 1986 NEC
+PC-8801mkIIMR N88-BASIC / N88-Japanese BASIC Reference Manual, p. 1-25,
+includes a `D$=A$+" "+B$+" "+C$` concatenation example and describes string
+comparison character by character, with spaces significant. Page 1-18 states
+that string and numeric types cannot be converted to one another. In the
+supplied completed Hanoi text, scalar string variables
+occur on line 30 (`K$`), lines 70–90 (`A$`), line 110 (`V$` and `K$`), and
+line 180 (`V$`). Lines 30, 80, and 180 also use the `G$` array, so those
+complete lines remain unexecuted.
+
+Provisional implementation decision—not confirmed manual behavior: assigning
+a number to a string variable, assigning a string to a numeric variable, or
+mixing the two types in an operation or comparison stops with a runtime error.
+String ordering comparisons such as `<` and `>` are unsupported. Character
+ordering, maximum string length, and string-area details remain unconfirmed.
+Arrays and string functions are out of scope.
+
 `CLS` is logged as one execution step and does not clear the execution log, step
 history, stop-policy state, or input controls. `CLS` with arguments is
 uninterpreted and not executed. Numeric variables and expressions can be
-assigned with `LET A=expression` or `A=expression`. Other commands are reported
+assigned with `LET A=expression` or `A=expression`; scalar string variables can be assigned
+string expressions such as `A$="text"` or `A$=B$+"!"`. Other commands are reported
 as uninterpreted and skipped. It is not a full N88-BASIC emulator.
 Compact forms such as `10PRINT"A"` and `10GOTO100` are accepted when the
 command/argument boundary is clear. Ambiguous forms such as `10PRINTA` remain
 uninterpreted. These are MVP input rules, not claims about N88-BASIC hardware.
 
-The expression subset supports numeric literals, unary minus,
+The expression subset supports numeric and string literals, scalar variables,
+string concatenation with `+`, string equality and inequality (`=` and `<>`),
+numeric unary minus,
 parentheses, `+`, `-`, `*`, `/`, and comparisons (`=`, `<>`, `<`, `<=`, `>`,
 `>=`). The numeric function `INT(expression)` returns the greatest integer less
 than or equal to its argument (equivalent to `Math.floor`), and `ABS(expression)`
@@ -105,7 +129,7 @@ unsupported THEN forms remain uninterpreted, while malformed conditions and extr
 the existing error classification from `parseStatement`. GOSUB saves the
 position immediately after the call, including the next statement on the same
 line; RETURN restores it, and RETURN without a matching GOSUB is a runtime
-error. `FOR...NEXT` and comma-separated ordinary `PRINT` remain outside this MVP subset.
+error. Comma-separated ordinary `PRINT` remains outside this MVP subset.
 
 MVP 1-D supports one numeric variable input in `INPUT A` or
 `INPUT "prompt";A` form. It pauses the worker for a dedicated input dialog,

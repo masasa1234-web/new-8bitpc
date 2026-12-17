@@ -356,19 +356,17 @@ test("unknown commands are reported and count as skipped execution steps", () =>
   assert.equal(result.state.steps, 3);
 });
 
-test("unsupported syntax messages describe current support without changing classification", () => {
+test("unknown commands stay uninterpreted and string comparisons are parsed for runtime checking", () => {
   const analysis = analyzeProgram(
-    "10 FOO\n20 IF A$=1 THEN 100"
+    "10 FOO\n20 IF A$=1 THEN 30\n30 END"
   );
   assert.deepEqual(analysis.rows.map(row => row.status), [
     RowStatus.uninterpreted,
-    RowStatus.uninterpreted
+    RowStatus.understood,
+    RowStatus.understood
   ]);
-  assert.deepEqual(analysis.rows.map(row => row.reasons[0]), [
-    "命令「FOO」は現在未対応です。",
-    "このIF式の構文は現在未対応です。"
-  ]);
-  assert.equal(analysis.executable.length, 0);
+  assert.equal(analysis.rows[0].reasons[0], "命令「FOO」は現在未対応です。");
+  assert.deepEqual(analysis.executable.map(row => row.lineNumber), [20, 30]);
 });
 
 test("PRINT evaluates numeric literals, variables, and expressions with number spacing", () => {
@@ -1165,11 +1163,11 @@ test("IF THEN colon-separated tails are conditional and ELSE remains unsupported
       RowStatus.uninterpreted,
       RowStatus.understood,
       RowStatus.uninterpreted,
-      RowStatus.uninterpreted,
+      RowStatus.understood,
       RowStatus.error
     ]
   );
-  assert.deepEqual(analysis.executable.map(row => row.lineNumber), [50, 80, 90, 110]);
+  assert.deepEqual(analysis.executable.map(row => row.lineNumber), [50, 80, 90, 110, 130]);
   assert.ok(analysis.rows.slice(0, 4).every(row => row.instruction === null));
   assert.ok(analysis.rows.slice(5, 7).every(row => row.instruction === null));
   assert.equal(analysis.rows[10].instruction.type, "if-sequence");
@@ -1309,7 +1307,7 @@ test("IF THEN supported statements retain parseStatement error classifications",
   assert.match(analysis.rows[2].reasons.join(" "), /PRINTの式の書式/);
 });
 
-test("unsupported IF THEN forms are uninterpreted and malformed END/conditions are errors", () => {
+test("unsupported IF THEN forms stay uninterpreted while string conditions parse", () => {
   const analysis = analyzeProgram(
     "10 IF A=1 THEN CLS:END\n" +
     "20 IF A=1 THEN END ELSE END\n" +
@@ -1322,11 +1320,11 @@ test("unsupported IF THEN forms are uninterpreted and malformed END/conditions a
     RowStatus.uninterpreted,
     RowStatus.error,
     RowStatus.error,
-    RowStatus.uninterpreted
+    RowStatus.understood
   ]);
-  assert.deepEqual(analysis.executable.map(row => row.lineNumber), [10]);
+  assert.deepEqual(analysis.executable.map(row => row.lineNumber), [10, 50]);
   assert.equal(analysis.rows[0].instruction.type, "if-sequence");
-  assert.ok(analysis.rows.slice(1).every(row => row.instruction === null));
+  assert.ok(analysis.rows.slice(1, 4).every(row => row.instruction === null));
   assert.match(analysis.rows[2].reasons.join(" "), /ENDに余分な内容/);
   assert.match(analysis.rows[3].reasons.join(" "), /IF式の書式/);
 });
@@ -2505,4 +2503,112 @@ test("FOR/NEXT keeps the existing no-output stop threshold at 500 steps", () => 
   assert.equal(result.stop.type, "noOutput");
   assert.equal(result.stop.step, DEFAULT_STOP_SETTINGS.noOutputSteps);
   assert.equal(result.stop.stepsWithoutOutput, DEFAULT_STOP_SETTINGS.noOutputSteps);
+});
+
+test("string scalar p.1-25 confirmed: literal assignment, concatenation, and PRINT", () => {
+  const analysis = analyzeProgram(
+    '10 A$="N88 ""BASIC"""\n' +
+    '20 B$=A$+"!"\n' +
+    "30 PRINT B$\n" +
+    '35 PRINT USING "&";B$\n' +
+    "40 END"
+  );
+  assert.ok(analysis.rows.every(row => row.status === RowStatus.understood));
+
+  let state = createExecutionState();
+  const events = [];
+  while (!state.done) {
+    const result = advanceExecution(analysis, state);
+    state = result.state;
+    if (result.event) events.push(result.event);
+  }
+
+  assert.equal(state.variables["A$"], 'N88 "BASIC"');
+  assert.equal(state.variables["B$"], 'N88 "BASIC"!');
+  assert.equal(events.find(event => event.type === "print").value, 'N88 "BASIC"!');
+  assert.equal(
+    events.find(event => event.type === "print" && event.row.lineNumber === 35).value,
+    'N88 "BASIC"!'
+  );
+});
+
+test("string scalar p.1-25 confirmed: IF equality and inequality compare strings", () => {
+  const analysis = analyzeProgram(
+    '10 A$="HANOI"\n' +
+    '20 IF A$="HANOI" THEN B$="equal"\n' +
+    '30 IF A$<>"HANOI" THEN C$="wrong"\n' +
+    '40 IF A$<>"OTHER" THEN PRINT B$\n' +
+    "50 END"
+  );
+  assert.ok(analysis.rows.every(row => row.status === RowStatus.understood));
+
+  let state = createExecutionState();
+  const events = [];
+  while (!state.done) {
+    const result = advanceExecution(analysis, state);
+    state = result.state;
+    if (result.event) events.push(result.event);
+  }
+
+  assert.equal(state.variables["B$"], "equal");
+  assert.equal(state.variables["C$"], undefined);
+  assert.equal(events.find(event => event.type === "print").value, "equal");
+});
+
+test("string scalar p.1-18 provisional: assigning across numeric/string types stops at runtime", () => {
+  for (const raw of ['10 A$=1', '10 A="TEXT"']) {
+    const analysis = analyzeProgram(raw);
+    assert.equal(analysis.rows[0].status, RowStatus.understood);
+    const result = advanceExecution(analysis, createExecutionState());
+
+    assert.equal(result.event.type, "runtime-error");
+    assert.match(result.event.reason, /暫定.*変数.*代入/);
+    assert.deepEqual(result.state.variables, {});
+  }
+});
+
+test("string scalar p.1-25 provisional: mixed-type operations and string ordering stop at runtime", () => {
+  const cases = [
+    ['10 A$="TEXT"+1', /暫定.*型が一致/],
+    ['10 A$="TEXT"\n20 IF A$=1 THEN 30\n30 END', /暫定.*型が一致/],
+    ['10 A$="A"\n20 IF A$<"B" THEN END', /大小比較は未対応/]
+  ];
+
+  for (const [raw, reason] of cases) {
+    const analysis = analyzeProgram(raw);
+    let state = createExecutionState();
+    let result;
+    while (!state.done) {
+      result = advanceExecution(analysis, state);
+      state = result.state;
+      if (result.event?.type === "runtime-error") break;
+    }
+
+    assert.equal(result.event.type, "runtime-error");
+    assert.match(result.event.reason, reason);
+  }
+});
+
+test("string scalar provisional: numeric-only statements reject string values at runtime", () => {
+  const cases = [
+    ['10 A$="0"\n20 LOCATE A$,0', /LOCATE.*数値座標/],
+    ['10 A$="1"\n20 RANDOMIZE A$', /RANDOMIZEには数値/],
+    ['10 FOR I="1" TO "2"\n20 NEXT', /FORには数値/],
+    ['10 A$="2"\n20 PRINT SPC(A$)', /SPCには数値/],
+    ['10 A$="2"\n20 B=INT(A$)', /数値関数の引数/]
+  ];
+
+  for (const [raw, reason] of cases) {
+    const analysis = analyzeProgram(raw);
+    let state = createExecutionState();
+    let result;
+    while (!state.done) {
+      result = advanceExecution(analysis, state);
+      state = result.state;
+      if (result.event?.type === "runtime-error") break;
+    }
+
+    assert.equal(result.event.type, "runtime-error");
+    assert.match(result.event.reason, reason);
+  }
 });
