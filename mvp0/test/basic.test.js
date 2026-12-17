@@ -2318,3 +2318,139 @@ test("identical source and settings produce identical stop step and location", (
     { type: second.type, step: second.step, rows: second.rows }
   );
 });
+
+test("FOR/NEXT p.2-82 確認済み: same-line named NEXT prints ten stars", () => {
+  const analysis = analyzeProgram('10 FOR I=1 TO 10:PRINT "*";:NEXT I');
+  assert.equal(analysis.rows[0].status, RowStatus.understood);
+
+  let state = createExecutionState();
+  const printed = [];
+  while (!state.done) {
+    const result = advanceExecution(analysis, state);
+    state = result.state;
+    if (result.event?.type === "print") printed.push(result.event.value);
+  }
+
+  assert.equal(printed.join(""), "*".repeat(10));
+});
+
+test("FOR/NEXT p.2-81 記載から導かれる: NEXT without a variable uses the innermost loop", () => {
+  const analysis = analyzeProgram("10 FOR I=1 TO 3:PRINT I;:NEXT");
+  assert.equal(analysis.rows[0].status, RowStatus.understood);
+
+  let state = createExecutionState();
+  const printed = [];
+  while (!state.done) {
+    const result = advanceExecution(analysis, state);
+    state = result.state;
+    if (result.event?.type === "print") printed.push(result.event.value);
+  }
+
+  assert.deepEqual(printed, [" 1 ", " 2 ", " 3 "]);
+});
+
+test("FOR/NEXT p.2-81 コード確認: returns within a line and continues after NEXT", () => {
+  const analysis = analyzeProgram(
+    "10 Z=0:FOR I=0 TO 2:Z=Z+1\n" +
+    "20 NEXT:PRINT Z"
+  );
+  assert.ok(analysis.rows.every(row => row.status === RowStatus.understood));
+
+  let state = createExecutionState();
+  const events = [];
+  while (!state.done) {
+    const result = advanceExecution(analysis, state);
+    state = result.state;
+    if (result.event) events.push(result.event);
+  }
+
+  assert.equal(events.at(-1).type, "print");
+  assert.equal(events.at(-1).value, " 3 ");
+  assert.equal(state.variables.Z, 3);
+});
+
+test("FOR/NEXT p.2-81 確認済み: an initial value above TO skips the body and continues after NEXT", () => {
+  const analysis = analyzeProgram("10 FOR I=5 TO 1:Z=Z+1:NEXT:PRINT I");
+  assert.equal(analysis.rows[0].status, RowStatus.understood);
+
+  let state = createExecutionState();
+  const events = [];
+  while (!state.done) {
+    const result = advanceExecution(analysis, state);
+    state = result.state;
+    if (result.event) events.push(result.event);
+  }
+
+  assert.equal(state.variables.Z, undefined);
+  assert.equal(state.variables.I, 5);
+  assert.equal(events.at(-1).type, "print");
+  assert.equal(events.at(-1).value, " 5 ");
+});
+
+test("FOR/NEXT p.2-82 派生: a simple loop includes its terminal value from 1 through 15", () => {
+  const analysis = analyzeProgram("10 FOR J=1 TO 15:PRINT J;:NEXT J");
+  assert.equal(analysis.rows[0].status, RowStatus.understood);
+
+  let state = createExecutionState();
+  const printed = [];
+  while (!state.done) {
+    const result = advanceExecution(analysis, state);
+    state = result.state;
+    if (result.event?.type === "print") printed.push(result.event.value.trim());
+  }
+
+  assert.deepEqual(printed, Array.from({ length: 15 }, (_, index) => String(index + 1)));
+});
+
+test("FOR/NEXT p.2-81 暫定: a named NEXT must match the active FOR variable", () => {
+  const analysis = analyzeProgram("10 FOR I=1 TO 1:NEXT J");
+  let state = advanceExecution(analysis, createExecutionState()).state;
+  const result = advanceExecution(analysis, state);
+
+  assert.equal(result.event.type, "runtime-error");
+  assert.match(result.event.reason, /NEXT J.*FOR変数 I/);
+});
+
+test("FOR p.2-81 暫定: a string loop variable stops at runtime", () => {
+  const analysis = analyzeProgram("10 FOR A$=1 TO 2:NEXT");
+  assert.equal(analysis.rows[0].status, RowStatus.understood);
+  const result = advanceExecution(analysis, createExecutionState());
+
+  assert.equal(result.event.type, "runtime-error");
+  assert.match(result.event.reason, /文字変数/);
+});
+
+test("FOR/NEXT p.2-81 暫定: nested FOR stops until stage 2-B", () => {
+  const analysis = analyzeProgram("10 FOR I=1 TO 2:FOR J=1 TO 2:NEXT:NEXT");
+  assert.equal(analysis.rows[0].status, RowStatus.understood);
+
+  let state = advanceExecution(analysis, createExecutionState()).state;
+  const result = advanceExecution(analysis, state);
+  assert.equal(result.event.type, "runtime-error");
+  assert.match(result.event.reason, /入れ子.*段階2-B/);
+});
+
+test("FOR/NEXT p.2-81 コード確認: FOR body and NEXT each count as one execution step", () => {
+  const analysis = analyzeProgram("10 Z=0:FOR I=1 TO 2:Z=Z+1:NEXT I");
+  let state = createExecutionState();
+  const eventSteps = [];
+  while (!state.done) {
+    const result = advanceExecution(analysis, state);
+    state = result.state;
+    if (result.event) eventSteps.push(result.event.step);
+  }
+
+  assert.deepEqual(eventSteps, [1, 2, 3, 4, 5, 6]);
+  assert.equal(state.steps, 6);
+  assert.equal(state.variables.Z, 2);
+});
+
+test("FOR/NEXT keeps the existing no-output stop threshold at 500 steps", () => {
+  const result = runWithStopPolicy(
+    analyzeProgram("10 FOR I=1 TO 1000:NEXT I"),
+    600
+  );
+  assert.equal(result.stop.type, "noOutput");
+  assert.equal(result.stop.step, DEFAULT_STOP_SETTINGS.noOutputSteps);
+  assert.equal(result.stop.stepsWithoutOutput, DEFAULT_STOP_SETTINGS.noOutputSteps);
+});

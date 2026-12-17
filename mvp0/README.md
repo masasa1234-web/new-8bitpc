@@ -39,6 +39,30 @@ Provisional implementation decision—not stated on p. 2-217: fractional and
 out-of-range `SPC` arguments stop with a runtime error. `WIDTH` is unsupported,
 so the current horizontal display width is fixed at 80; revisit this at stage
 7.
+Stage 2-A executes `FOR variable = initial TO terminal` (with STEP omitted,
+therefore incrementing by 1) and a single `NEXT`. The behavior confirmed on
+pp. 2-81–2-82 is that the loop variable is numeric, the body is skipped and the
+initial value is retained when the initial value exceeds the terminal value,
+and the terminal value is included. Treating a variable-less NEXT as matching
+the innermost FOR is derived from the manual's nesting rule. Same-line and
+multi-line control flow, returning to a statement after FOR on the same line,
+and continuing with a same-line statement after NEXT are behaviors verified in
+this implementation.
+
+Provisional runtime-error choices not specified on p. 2-81: a NEXT variable
+that differs from the active FOR variable stops execution; nested FOR stops
+with a runtime error until stage 2-B. Page 2-81 disallows string loop
+variables, but reporting that restriction as a runtime error is an
+implementation choice. For safety, execution also stops if NEXT is reached
+without an active FOR, or if a non-executing FOR has no matching NEXT; these
+error behaviors are not confirmed manual semantics. The current
+numeric-variable model does not distinguish integer, single-precision, and
+double-precision types; type-specific behavior is unconfirmed. Variables with
+type suffixes such as `#` cannot be represented in the current syntax, so
+double-precision variables cannot be modeled independently.
+Non-integer values and general FOR/NEXT mismatch behavior remain unconfirmed.
+STEP, negative STEP, and multiple variables in NEXT are unsupported and
+deferred to stage 2-C or later.
 `CLS` is logged as one execution step and does not clear the execution log, step
 history, stop-policy state, or input controls. `CLS` with arguments is
 uninterpreted and not executed. Numeric variables and expressions can be

@@ -585,6 +585,64 @@ function parseAssignment(text) {
   };
 }
 
+function parseForStatement(argument) {
+  const match = /^([A-Za-z][A-Za-z0-9]*\$?)\s*=\s*(.+?)\s+TO\s+([\s\S]+)$/i.exec(argument);
+  if (!match) {
+    return { status: RowStatus.error, reason: "FORの書式が不正です。", instruction: null };
+  }
+  if (/\s+STEP\s+/i.test(match[3])) {
+    return {
+      status: RowStatus.uninterpreted,
+      reason: "FORのSTEP指定は段階2-Aでは未対応です。",
+      instruction: null
+    };
+  }
+  const start = parseExpression(match[2]);
+  const end = parseExpression(match[3]);
+  if (start.status === "error" || end.status === "error") {
+    return { status: RowStatus.error, reason: "FORの式の書式が不正です。", instruction: null };
+  }
+  if (start.status === "uninterpreted" || end.status === "uninterpreted") {
+    return {
+      status: RowStatus.uninterpreted,
+      reason: "FORの式に未対応の関数が含まれています。",
+      instruction: null
+    };
+  }
+  return {
+    status: RowStatus.understood,
+    instruction: {
+      type: "for",
+      variable: match[1].toUpperCase(),
+      startExpression: start.expression,
+      endExpression: end.expression
+    }
+  };
+}
+
+function parseNextStatement(argument) {
+  if (!argument) {
+    return {
+      status: RowStatus.understood,
+      instruction: { type: "next", variable: null }
+    };
+  }
+  if (argument.includes(",")) {
+    return {
+      status: RowStatus.uninterpreted,
+      reason: "NEXTの複数変数指定は段階2-Cで扱います。",
+      instruction: null
+    };
+  }
+  if (!/^[A-Za-z][A-Za-z0-9]*\$?$/i.test(argument)) {
+    return { status: RowStatus.error, reason: "NEXTの書式が不正です。", instruction: null };
+  }
+  return {
+    status: RowStatus.understood,
+    instruction: { type: "next", variable: argument.toUpperCase() }
+  };
+}
+
 export function parseInputNumber(text) {
   if (!/^[-]?(?:\d+(?:\.\d+)?)$/.test(text.trim())) return null;
   const value = Number(text.trim());
@@ -1189,6 +1247,9 @@ function parseStatement(text) {
   const command = commandText.toUpperCase();
   const argument = text.trimStart().slice(commandText.length).trim();
 
+  if (command === "FOR") return parseForStatement(argument);
+  if (command === "NEXT") return parseNextStatement(argument);
+
   if (command === "REM") {
     return {
       status: RowStatus.understood,
@@ -1584,6 +1645,31 @@ export function analyzeProgram(raw, options = {}) {
   return { raw, ...analysis };
 }
 
+function findMatchingNextPosition(timeline, position, statementIndex) {
+  let nestedDepth = 0;
+  for (let rowIndex = position; rowIndex < timeline.length; rowIndex += 1) {
+    const statements = timeline[rowIndex].statements ?? [];
+    const firstIndex = rowIndex === position ? statementIndex : 0;
+    for (let index = firstIndex; index < statements.length; index += 1) {
+      const instruction = statements[index].instruction;
+      if (instruction?.type === "for") {
+        nestedDepth += 1;
+      } else if (instruction?.type === "next") {
+        if (nestedDepth === 0) return { position: rowIndex, statementIndex: index };
+        nestedDepth -= 1;
+      }
+    }
+  }
+  return null;
+}
+
+function positionAfterStatement(timeline, position, statementIndex) {
+  const statements = timeline[position].statements ?? [];
+  return statementIndex + 1 >= statements.length
+    ? { position: position + 1, statementIndex: 0 }
+    : { position, statementIndex: statementIndex + 1 };
+}
+
 export function createExecutionState(options = {}) {
   const randomSeed = normalizeRandomSeed(
     options.randomSeed === undefined ? DEFAULT_RANDOM_SEED : options.randomSeed
@@ -1592,6 +1678,7 @@ export function createExecutionState(options = {}) {
     position: 0,
     statementIndex: 0,
     pendingStatements: [],
+    forStack: [],
     callStack: [],
     cursorX: 0,
     cursorY: 0,
@@ -1615,6 +1702,7 @@ export function advanceExecution(analysis, state) {
   let position = state.position;
   let statementIndex = state.statementIndex ?? 0;
   let pendingStatements = [...(state.pendingStatements ?? [])];
+  let forStack = [...(state.forStack ?? [])];
   let callStack = [...(state.callStack ?? [])];
   let sourceRow = null;
   let statement = null;
@@ -1818,6 +1906,154 @@ export function advanceExecution(analysis, state) {
         row,
         variable: row.instruction.variable,
         value: evaluated.value,
+        step: steps
+      };
+    }
+  } else if (row.instruction.type === "for") {
+    const instruction = row.instruction;
+    if (forStack.length > 0) {
+      done = true;
+      event = {
+        type: "runtime-error",
+        row,
+        reason: "暫定: FORの入れ子は段階2-Bで対応します。",
+        step: steps
+      };
+    } else if (instruction.variable.endsWith("$")) {
+      done = true;
+      event = {
+        type: "runtime-error",
+        row,
+        reason: "暫定: p.2-81では文字変数を使用できず、ここでは実行時エラーにします。",
+        step: steps
+      };
+    } else {
+      const variables = { ...(state.variables ?? {}) };
+      const initial = evaluateExpression(
+        instruction.startExpression,
+        variables,
+        0,
+        state.randomState
+      );
+      const terminal = initial.ok
+        ? evaluateExpression(
+          instruction.endExpression,
+          variables,
+          0,
+          initial.randomState
+        )
+        : initial;
+      if (!initial.ok || !terminal.ok) {
+        done = true;
+        event = {
+          type: "runtime-error",
+          row,
+          reason: initial.ok ? terminal.error : initial.error,
+          step: steps
+        };
+      } else {
+        variables[instruction.variable] = initial.value;
+        state = {
+          ...state,
+          variables,
+          randomState: terminal.randomState
+        };
+        if (initial.value > terminal.value) {
+          const nextPosition = findMatchingNextPosition(
+            analysis.timeline,
+            position,
+            statementIndex
+          );
+          const nextInstruction = nextPosition
+            ? analysis.timeline[nextPosition.position].statements[nextPosition.statementIndex].instruction
+            : null;
+          if (!nextPosition) {
+            done = true;
+            event = {
+              type: "runtime-error",
+              row,
+              reason: "暫定: FORに対応するNEXTが見つからず、安全のため停止します。",
+              step: steps
+            };
+          } else if (
+            nextInstruction.variable &&
+            nextInstruction.variable !== instruction.variable
+          ) {
+            done = true;
+            event = {
+              type: "runtime-error",
+              row,
+              reason: `暫定: NEXT ${nextInstruction.variable} とFOR変数 ${instruction.variable} が一致しません。`,
+              step: steps
+            };
+          } else {
+            const afterNext = positionAfterStatement(
+              analysis.timeline,
+              nextPosition.position,
+              nextPosition.statementIndex
+            );
+            position = afterNext.position;
+            statementIndex = afterNext.statementIndex;
+            event = {
+              type: "assign",
+              row,
+              variable: instruction.variable,
+              value: initial.value,
+              step: steps
+            };
+          }
+        } else {
+          forStack.push({
+            variable: instruction.variable,
+            endValue: terminal.value,
+            bodyPosition: position,
+            bodyStatementIndex: statementIndex
+          });
+          event = {
+            type: "assign",
+            row,
+            variable: instruction.variable,
+            value: initial.value,
+            step: steps
+          };
+        }
+      }
+    }
+  } else if (row.instruction.type === "next") {
+    const instruction = row.instruction;
+    const loop = forStack.at(-1);
+    if (!loop) {
+      done = true;
+      event = {
+        type: "runtime-error",
+        row,
+        reason: "暫定: NEXTに対応する実行中のFORがなく、安全のため停止します。",
+        step: steps
+      };
+    } else if (instruction.variable && instruction.variable !== loop.variable) {
+      done = true;
+      event = {
+        type: "runtime-error",
+        row,
+        reason: `暫定: NEXT ${instruction.variable} と実行中のFOR変数 ${loop.variable} が一致しません。`,
+        step: steps
+      };
+    } else {
+      const variables = { ...(state.variables ?? {}) };
+      const value = variables[loop.variable] + 1;
+      variables[loop.variable] = value;
+      state = { ...state, variables };
+      if (value <= loop.endValue) {
+        position = loop.bodyPosition;
+        statementIndex = loop.bodyStatementIndex;
+      } else {
+        forStack.pop();
+      }
+      event = {
+        type: "assign",
+        row,
+        variable: loop.variable,
+        value,
         step: steps
       };
     }
@@ -2083,6 +2319,7 @@ export function advanceExecution(analysis, state) {
       position,
       statementIndex,
       pendingStatements,
+      forStack,
       callStack,
       steps,
       done,
